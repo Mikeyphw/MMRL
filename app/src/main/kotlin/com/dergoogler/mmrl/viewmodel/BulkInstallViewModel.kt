@@ -20,7 +20,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.io.File
@@ -66,8 +65,6 @@ class BulkInstallViewModel
             onFailure: (Throwable) -> Unit,
         ) {
             viewModelScope.launch {
-                val downloadPath = File(userPreferencesRepository.data.first().downloadPath)
-
                 val downloadedFiles = mutableListOf<Uri>()
                 val exceptions = mutableListOf<Throwable>()
 
@@ -105,8 +102,7 @@ class BulkInstallViewModel
                                     ).show()
                             }
 
-                            override fun onSuccess() {
-                                val file = downloadPath.resolve(filename)
+                            override fun onSuccess(file: File) {
                                 downloadDeferred.complete(file.toUri())
                             }
 

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import java.util.UUID
@@ -55,18 +56,28 @@ object PermissionCompat {
         }
 
         val activity = context.findActivity()
-        if (activity !is ActivityResultRegistryOwner) return
+        if (activity !is ActivityResultRegistryOwner) {
+            callback(state)
+            return
+        }
 
         val activityResultRegistry = activity.activityResultRegistry
         val key = UUID.randomUUID().toString()
-        val launcher =
+        lateinit var launcher: ActivityResultLauncher<Array<String>>
+        launcher =
             activityResultRegistry.register(
                 key,
                 ActivityResultContracts.RequestMultiplePermissions(),
             ) { results ->
-                callback(PermissionState(results))
+                launcher.unregister()
+                callback(PermissionState(permissions.associateWith { results[it] == true }))
             }
 
-        launcher.launch(permissions.toTypedArray())
+        try {
+            launcher.launch(permissions.toTypedArray())
+        } catch (_: IllegalStateException) {
+            launcher.unregister()
+            callback(checkPermissions(context, permissions))
+        }
     }
 }
