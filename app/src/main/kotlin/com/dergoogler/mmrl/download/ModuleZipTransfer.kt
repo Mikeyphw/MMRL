@@ -107,6 +107,16 @@ internal object ModuleZipTransfer {
         }
     }
 
+    /** Revalidate all bytes of an owned resumed stage before publication. */
+    fun verifiedStage(file: File, control: TransferControl, expectedDigest: String = ""): Stage {
+        require(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && file.length() in 1..TransferRequest.MAX_BYTES)
+        validateZip(file, control)
+        val identity = Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { Sha256Digest.calculateBounded(it, TransferRequest.MAX_BYTES) }
+        if (expectedDigest.isNotEmpty() && identity.digest != Sha256Digest.parse(expectedDigest)) throw IOException("Expected checksum differs")
+        control.check()
+        return Stage(file, identity)
+    }
+
     private fun validateZip(file: File, control: TransferControl) {
         data class EntryIdentity(val name: String, val size: Long, val crc: Long, val directory: Boolean)
         val directory = LinkedHashMap<String, EntryIdentity>()

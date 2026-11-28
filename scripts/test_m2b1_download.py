@@ -13,13 +13,13 @@ class DownloadIntegration(unittest.TestCase):
 
     def test_verified_service_and_activity(self):
         s = (APP / 'service/DownloadService.kt').read_text()
-        for value in ('Semaphore(2)', 'MAX_REQUESTS = 64', 'ModuleZipTransfer.stage(',
+        for value in ('Semaphore(2)', 'MAX_REQUESTS = 64', 'transfer.receive(',
                       'ModuleDownloadPublisher.publish(', 'control.attach(call::cancel)',
                       'activityHistoryRepository.cancelled(id)', 'activityHistoryRepository.needsReconciliation(id)',
                       'listener.onSuccess(requireNotNull(completed))', 'ContextCompat.startForegroundService('):
             self.assertIn(value, s)
         self.assertNotIn('FileOutputStream(', s)
-        self.assertIn('if (task.control.cancel() && !task.admitted) task.job?.cancel()', s)
+        self.assertIn('if (task.control.cancel()) task.job?.cancel()', s)
         self.assertLess(s.index('activityHistoryRepository.success(id)'), s.index('listener.onSuccess(requireNotNull(completed))'))
 
     def test_all_callers_use_verified_file(self):
@@ -45,7 +45,8 @@ class DownloadIntegration(unittest.TestCase):
         s = (ROOT / 'compat/src/main/kotlin/com/dergoogler/mmrl/compat/NetworkCompat.kt').read_text()
         for v in ('moduleDownloadCall', '.followSslRedirects(false)', '.retryOnConnectionFailure(false)', '.cache(null)', 'Accept-Encoding', 'identity'):
             self.assertIn(v,s)
-        self.assertIn('response.code != 200', (APP / 'service/DownloadService.kt').read_text())
+        self.assertIn('status != 200', (APP / 'download/ResumableModuleTransfer.kt').read_text())
+        self.assertIn('TransferResumePolicy.decide', (APP / 'download/ResumableModuleTransfer.kt').read_text())
 
     def test_hosted_gate_and_device_test_preserved(self):
         self.assertIn('scripts/test_m2b1_download.py', (ROOT / '.github/workflows/next-devtool-native.yml').read_text())

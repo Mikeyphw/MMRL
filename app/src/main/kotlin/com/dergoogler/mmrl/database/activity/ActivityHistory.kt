@@ -205,7 +205,11 @@ class ActivityHistoryRepository @Inject constructor(
         id.value
     }
 
-    suspend fun beginDownload(): String = beginOperation(OperationKind.DOWNLOAD)
+    suspend fun beginDownload(parentId: String? = null): String = beginOperation(OperationKind.DOWNLOAD, parentId)
+
+    suspend fun downloadPublishing(id: String) = transition(
+        id, OperationStatus.RUNNING, OperationPhase.READING_BACK, null, null,
+    )
 
     suspend fun progress(id: String, percentage: Int) = transition(
         id, OperationStatus.RUNNING, OperationPhase.TRANSFERRING,
@@ -230,6 +234,43 @@ class ActivityHistoryRepository @Inject constructor(
             else -> "OPERATION_FAILED"
         })),
     )
+
+    /** Caller has independently read back the exact published file and provider row. */
+    internal suspend fun confirmRecoveredDownload(id: String) = mutex.withLock {
+        recoverLocked()
+        val old = checkNotNull(dao.find(id)?.toRecord())
+        require(old.kind == OperationKind.DOWNLOAD)
+        if (old.status == OperationStatus.SUCCEEDED) return@withLock
+        if (old.status == OperationStatus.RECONCILIATION_REQUIRED) {
+            val at = maxOf(System.currentTimeMillis(), old.updatedAtMillis + 1)
+            val event = checkNotNull(OperationEvent.of(old.id, old.status, OperationStatus.SUCCEEDED,
+                OperationPhase.FINISHED, at, reconciliationReviewed = true))
+            val updated = checkNotNull(old.reduce(event))
+            database.withTransaction {
+                dao.store(updated.toEntity())
+                dao.appendDiagnostic(ActivityDiagnosticEntity(operationId = id, atMillis = at, code = ActivityDiagnosticCode.COMPLETED.name))
+                dao.pruneDiagnostics()
+            }
+        } else {
+            // Crash before the Activity publication marker: never rewrite a historical terminal row.
+            require(old.status == OperationStatus.INTERRUPTED)
+            val nextId = OperationId.parse("activity:${UUID.nameUUIDFromBytes("mmrl:publication-recovery:$id".encodeToByteArray())}")!!
+            val prior = dao.find(nextId.value)?.toRecord()
+            if (prior != null) {
+                require(prior.parentId == old.id && prior.kind == OperationKind.DOWNLOAD && prior.status == OperationStatus.SUCCEEDED)
+                return@withLock
+            }
+            val at = System.currentTimeMillis().coerceAtLeast(1L)
+            val queued = checkNotNull(OperationRecord.create(nextId, OperationKind.DOWNLOAD, OperationOrigin.USER, at, old.id))
+            val running = checkNotNull(queued.reduce(checkNotNull(OperationEvent.of(nextId, OperationStatus.QUEUED, OperationStatus.RUNNING, OperationPhase.READING_BACK, at + 1))))
+            val done = checkNotNull(running.reduce(checkNotNull(OperationEvent.of(nextId, OperationStatus.RUNNING, OperationStatus.SUCCEEDED, OperationPhase.FINISHED, at + 2))))
+            database.withTransaction {
+                dao.store(done.toEntity())
+                dao.appendDiagnostic(ActivityDiagnosticEntity(operationId = nextId.value, atMillis = at + 2, code = ActivityDiagnosticCode.COMPLETED.name))
+                dao.pruneDiagnostics()
+            }
+        }
+    }
 
     /** Explicit acknowledgement records unknown outcome, not success, retry or rollback. */
     suspend fun acknowledgeUnknown(id: String) = mutex.withLock {
