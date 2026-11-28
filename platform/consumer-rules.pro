@@ -2,3 +2,4 @@
 -dontwarn org.tukaani.xz.MemoryLimitException
 -dontwarn org.tukaani.xz.SingleXZInputStream
 -dontwarn org.tukaani.xz.XZInputStream
+-keep class com.dergoogler.mmrl.platform.file.AtomicFilePublication { native <methods>; }

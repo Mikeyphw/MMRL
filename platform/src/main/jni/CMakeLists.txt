@@ -34,3 +34,6 @@ add_library(mmrl-kernelsu SHARED
 )
 target_link_libraries(mmrl-kernelsu ${log-lib})
 target_link_options(mmrl-kernelsu PRIVATE "-Wl,-z,max-page-size=${MMRL_PAGE_SIZE}")
+
+add_library(mmrl-atomic-publication SHARED atomic-publication.cpp)
+target_link_options(mmrl-atomic-publication PRIVATE "-Wl,-z,max-page-size=${MMRL_PAGE_SIZE}")

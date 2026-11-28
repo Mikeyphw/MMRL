@@ -346,11 +346,6 @@ class ModulesViewModel
             onSuccess: (File) -> Unit,
         ) {
             viewModelScope.launch {
-                val downloadPath =
-                    userPreferencesRepository.data
-                        .first()
-                        .downloadPath
-
                 val filename =
                     Utils.getFilename(
                         name = module.name,
@@ -381,8 +376,8 @@ class ModulesViewModel
                                 ).show()
                         }
 
-                        override fun onSuccess() {
-                            onSuccess(File(downloadPath).resolve(filename))
+                        override fun onSuccess(file: File) {
+                            onSuccess(file)
                         }
 
                         override fun onFailure(e: Throwable) {

@@ -53,7 +53,7 @@ data class ActivityDiagnosticEntity(
 
 /** Only these predefined machine codes may be persisted. */
 enum class ActivityDiagnosticCode {
-    STARTED, PROGRESS, COMPLETED, FAILED, INTERRUPTED, RECONCILIATION_REQUIRED,
+    STARTED, PROGRESS, COMPLETED, FAILED, CANCELLED, INTERRUPTED, RECONCILIATION_REQUIRED,
 }
 
 @Dao
@@ -217,6 +217,10 @@ class ActivityHistoryRepository @Inject constructor(
         rebootRequired = rebootRequired,
     )
 
+    suspend fun cancelled(id: String) = transition(
+        id, OperationStatus.CANCELLED, OperationPhase.FINISHED, null, null,
+    )
+
     suspend fun failed(id: String, code: String = "DOWNLOAD_FAILED") = transition(
         id, OperationStatus.FAILED, OperationPhase.FINISHED, null,
         // Allowlisted error codes only; no exception text is ever persisted.
@@ -279,6 +283,7 @@ class ActivityHistoryRepository @Inject constructor(
                     val code = when (next) {
                         OperationStatus.SUCCEEDED -> ActivityDiagnosticCode.COMPLETED
                         OperationStatus.FAILED -> ActivityDiagnosticCode.FAILED
+                        OperationStatus.CANCELLED -> ActivityDiagnosticCode.CANCELLED
                         OperationStatus.RECONCILIATION_REQUIRED -> ActivityDiagnosticCode.RECONCILIATION_REQUIRED
                         else -> ActivityDiagnosticCode.PROGRESS
                     }

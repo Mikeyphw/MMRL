@@ -25,7 +25,6 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.create
 import java.io.File
-import java.io.OutputStream
 import java.util.Locale
 
 object NetworkCompat {
@@ -130,29 +129,17 @@ object NetworkCompat {
             },
         )
 
-    suspend fun download(
-        url: String,
-        output: OutputStream,
-        onProgress: (Float) -> Unit,
-    ) = request(url) { body, _ ->
-        val buffer = ByteArray(2048)
-        val input = body.byteStream()
-
-        val all = body.contentLength()
-        var finished: Long = 0
-        var readying: Int
-
-        while (input.read(buffer).also { readying = it } != -1) {
-            output.write(buffer, 0, readying)
-            finished += readying.toLong()
-
-            val progress = (finished * 1.0 / all).toFloat()
-            onProgress(progress)
-        }
-
-        output.flush()
-        output.close()
-        input.close()
+    /** Dedicated identity-encoded, non-resuming module transfer; caller owns the Call and Response. */
+    fun moduleDownloadCall(url: String): okhttp3.Call {
+        val client = createOkHttpClient().newBuilder()
+            .cache(null)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .callTimeout(10, java.util.concurrent.TimeUnit.MINUTES)
+            .build()
+        val request = Request.Builder().url(url).header("Accept-Encoding", "identity").build()
+        require(request.url.isHttps) { "Module downloads require HTTPS" }
+        return client.newCall(request)
     }
 
     suspend fun <T> runRequest(block: () -> retrofit2.Response<T>): Result<T> =

@@ -41,7 +41,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -213,13 +212,6 @@ class ModuleViewModel
             onSuccess: (File) -> Unit,
         ) {
             viewModelScope.launch {
-                val downloadPath =
-                    File(
-                        userPreferencesRepository.data
-                            .first()
-                            .downloadPath,
-                    )
-
                 val filename =
                     Utils.getFilename(
                         name = online.name,
@@ -250,12 +242,8 @@ class ModuleViewModel
                                 ).show()
                         }
 
-                        override fun onSuccess() {
-                            if (downloadPath.exists() && downloadPath.mkdirs()) {
-                                Timber.d("Created directory: $downloadPath")
-                            }
-
-                            onSuccess(downloadPath.resolve(filename))
+                        override fun onSuccess(file: File) {
+                            onSuccess(file)
                         }
 
                         override fun onFailure(e: Throwable) {
