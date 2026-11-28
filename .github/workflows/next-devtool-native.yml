@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -m unittest scripts/test_n03_source_contract.py scripts/test_n03_lint_baseline.py scripts/test_n05c_shared_source.py scripts/test_m2b1_download.py -v
+          python3 -m unittest scripts/test_n03_source_contract.py scripts/test_n03_lint_baseline.py scripts/test_n05c_shared_source.py scripts/test_m2b1_download.py scripts/test_m2b2_m3b.py -v
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4

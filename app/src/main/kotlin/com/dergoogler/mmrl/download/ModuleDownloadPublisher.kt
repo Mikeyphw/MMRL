@@ -22,6 +22,36 @@ internal object ModuleDownloadPublisher {
         publishMediaStore(context, root, target, stage, control)
     } else ModuleZipTransfer.publish(stage, target, control, AtomicFilePublication::publish)
 
+    /** Reuse only after the caller has matched a prior source-bound receipt. */
+    fun matchesPublished(context: Context, root: File, target: File, size: Long, digest: String): Boolean = runCatching {
+        val expected = io.github.mikeyphw.mmrl.shared.Sha256Digest.parse(digest) ?: return false
+        if (!Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS) || target.canonicalFile != target || target.length() != size) return false
+        val actual = Files.newInputStream(target.toPath(), LinkOption.NOFOLLOW_LINKS).use {
+            io.github.mikeyphw.mmrl.shared.Sha256Digest.calculateBounded(it, size)
+        }
+        if (actual.bytes != size || actual.digest != expected) return false
+        if (Build.VERSION.SDK_INT >= 30) matchesMediaStore(context, root, target, size, expected) else true
+    }.getOrDefault(false)
+
+    @RequiresApi(30)
+    private fun matchesMediaStore(context: Context, root: File, target: File, size: Long,
+                                  digest: io.github.mikeyphw.mmrl.shared.Sha256Digest): Boolean {
+        val relative = requireNotNull(target.parentFile).toRelativeString(root.canonicalFile)
+        val relativePath = Environment.DIRECTORY_DOWNLOADS + "/" + if (relative.isEmpty()) "" else "$relative/"
+        val resolver = context.contentResolver
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = resolver.query(collection, arrayOf(BaseColumns._ID, MediaStore.MediaColumns.IS_PENDING),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+            arrayOf(target.name, relativePath), null)?.use {
+            if (!it.moveToFirst() || it.getInt(1) != 0) return false
+            val row = android.content.ContentUris.withAppendedId(collection, it.getLong(0))
+            if (it.moveToNext()) return false
+            row
+        } ?: return false
+        val actual = resolver.openInputStream(uri)?.use { io.github.mikeyphw.mmrl.shared.Sha256Digest.calculateBounded(it, size) } ?: return false
+        return actual.bytes == size && actual.digest == digest
+    }
+
     @RequiresApi(30)
     private fun publishMediaStore(context: Context, root: File, target: File, stage: ModuleZipTransfer.Stage,
                                   control: TransferControl): File {

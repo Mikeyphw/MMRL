@@ -129,15 +129,19 @@ object NetworkCompat {
             },
         )
 
-    /** Dedicated identity-encoded, non-resuming module transfer; caller owns the Call and Response. */
-    fun moduleDownloadCall(url: String): okhttp3.Call {
+    /** Dedicated identity-encoded module transfer with explicit bounded resume headers; caller owns the Call and Response. */
+    fun moduleDownloadCall(url: String, headers: Map<String, String> = emptyMap(), explicitRedirects: Boolean = false): okhttp3.Call {
         val client = createOkHttpClient().newBuilder()
             .cache(null)
             .followSslRedirects(false)
+            .followRedirects(!explicitRedirects)
             .retryOnConnectionFailure(false)
             .callTimeout(10, java.util.concurrent.TimeUnit.MINUTES)
             .build()
-        val request = Request.Builder().url(url).header("Accept-Encoding", "identity").build()
+        val request = Request.Builder().url(url).header("Accept-Encoding", "identity").apply {
+            require(headers.keys.all { it in setOf("Range", "If-Range", "Authorization", "Accept") })
+            headers.forEach { (name, value) -> header(name, value) }
+        }.build()
         require(request.url.isHttps) { "Module downloads require HTTPS" }
         return client.newCall(request)
     }

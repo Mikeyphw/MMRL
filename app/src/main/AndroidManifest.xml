@@ -143,6 +143,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name="${__packageName__}.ui.activity.DownloadQueueActivity"
+            android:exported="false" />
+
         <service
             android:name="${__packageName__}.service.DownloadService"
             android:exported="false"

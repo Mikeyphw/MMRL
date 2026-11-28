@@ -108,6 +108,9 @@ fun RepositoriesScreen() =
             )
         }
 
+        var githubSources by remember { mutableStateOf(false) }
+        if (githubSources) GitHubSourcesDialog { githubSources = false }
+
         var add by remember { mutableStateOf(false) }
         if (add) {
             AddDialog(
@@ -161,6 +164,7 @@ fun RepositoriesScreen() =
                 TopBar(
                     setMenu = viewModel::setRepositoriesMenu,
                     onAdd = { add = true },
+                    onGitHub = { githubSources = true },
                     scrollBehavior = scrollBehavior,
                 )
             },
@@ -302,6 +306,7 @@ private fun AddDialog(
 @Composable
 private fun TopBar(
     onAdd: () -> Unit,
+    onGitHub: () -> Unit,
     setMenu: KFunction1<RepositoriesMenu, Unit>,
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
@@ -337,6 +342,9 @@ private fun TopBar(
                 )
             }
 
+            IconButton(onClick = onGitHub) {
+                Icon(painter = painterResource(R.drawable.brand_github), contentDescription = "GitHub module sources")
+            }
             RepositoriesMenu(
                 setMenu = setMenu,
             )

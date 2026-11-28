@@ -61,7 +61,9 @@ fun ActivityHistoryScreen() {
     val totalCount by viewModel.totalCount.collectAsStateWithLifecycle(initialValue = 0)
     val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle(initialValue = emptyList())
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
     SettingsScaffold(title = R.string.activity_history) {
+        OutlinedButton(onClick = { context.startActivity(android.content.Intent(context, com.dergoogler.mmrl.ui.activity.DownloadQueueActivity::class.java)) }) { Text("Download queue") }
         if (error != null) Item { Description(error!!) }
         if (operations.isEmpty() && totalCount == 0) {
             Item {
