@@ -18,7 +18,7 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 
 /** Cancellation and the irreversible publication boundary have one linearization point. */
-internal class TransferControl {
+internal class TransferControl(private val checkOwner: () -> Unit = {}) {
     private var cancelled = false
     private var publishing = false
     private var abort: (() -> Unit)? = null
@@ -34,6 +34,7 @@ internal class TransferControl {
     }
     @Synchronized fun check() {
         if (cancelled) throw IOException("Download cancelled")
+        checkOwner()
     }
     @Synchronized fun isCancelled(): Boolean = cancelled
     @Synchronized fun publicationStarted(): Boolean = publishing

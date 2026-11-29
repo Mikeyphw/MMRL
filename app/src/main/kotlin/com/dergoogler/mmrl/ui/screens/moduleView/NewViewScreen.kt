@@ -73,7 +73,7 @@ import com.dergoogler.mmrl.viewmodel.ModuleViewModel
 import com.ramcosta.composedestinations.annotation.Destination
 import com.ramcosta.composedestinations.annotation.RootGraph
 import dev.chrisbanes.haze.hazeSource
-import timber.log.Timber
+import kotlinx.coroutines.launch
 
 internal val listItemContentPaddingValues = PaddingValues(vertical = 16.dp, horizontal = 16.dp)
 internal val subListItemContentPaddingValues = PaddingValues(vertical = 8.dp, horizontal = 16.dp)
@@ -160,21 +160,12 @@ fun NewViewScreen(
                     )
 
                     bulkModules.ifNotEmpty {
-                        bulkInstallViewModel.downloadMultiple(
-                            items = bulkModules,
-                            onAllSuccess = { uris ->
-                                viewModel.installConfirm = false
-                                InstallActivity.start(
-                                    context = context,
-                                    uri = uris,
-                                    confirm = false,
-                                )
-                            },
-                            onFailure = { err ->
-                                viewModel.installConfirm = false
-                                Timber.e(err)
-                            },
-                        )
+                        bulkInstallViewModel.createBatch(context, bulkModules, onSuccess = {
+                            viewModel.installConfirm = false
+                        }, onFailure = {
+                            viewModel.installConfirm = false
+                            scope.launch { snackbarHostState.showSnackbar("Batch could not be created; no installation started") }
+                        })
                     }
                 }
             },

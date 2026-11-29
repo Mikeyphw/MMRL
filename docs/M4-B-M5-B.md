@@ -1,0 +1,17 @@
+# M4-B + M5-B: reviewed root installation and durable batches
+
+## Review boundary
+
+All installer entry paths, including file pickers, direct downloads, dependency selection and saved batches, must stage a private ZIP and independently review it before privileged dispatch. The former `confirm=false` input cannot waive this requirement. The review binds an in-memory, one-use approval to the exact SHA-256 and byte count, with a ten-minute monotonic expiry. The complete private copy is hashed again immediately before dispatch. A batch item also binds its expected module ID and exact source-bound download digest. Source ZIPs are retained; the owned review copy is cleaned only when it is safe to do so. An unresolved installer copy is deliberately retained and may eventually require explicit cache inspection.
+
+The bounded static review rejects ambiguous metadata and unsafe ZIP layouts, including inconsistent local/central headers, traversal, duplicate paths, file/directory conflicts, special files, symlinks, unsupported extra fields and excessive expansion. It presents metadata, bounded script previews, privileged execution, native code, SELinux/property changes, overlays, lifecycle scripts, update references and pattern-based indicators. Every required finding must be explicitly acknowledged. This is not a malware detector, authenticity verification or compatibility proof. The manager's metadata must also agree before dispatch. No automatic root retry, reboot, rollback or deletion of unrelated pending-update data follows a failed or uncertain installer invocation.
+
+## Batch flow
+
+Select modules in the bulk selector (up to 32 per batch), review the size estimate, and save the batch. The private journal retains selection hashes, per-item transfer and Activity identities, state, and verified publication digest/length. The queue uses the existing bounded service, cancellation and retry policies. Source URLs are ephemeral; after process death, an exact original source can be supplied for retry. A stale or changed source cannot be substituted. Each item is separately reviewed and approved; downloads never authorize root execution. Published files remain intact when items are skipped or a batch is closed. Partial failures are visible, not converted to whole-batch success. The Activity screen opens saved batches, and each item displays linked Activity IDs.
+
+Publication uncertainty requires exact download receipt reconciliation. An interrupted privileged dispatch remains unknown, and successful installer return remains separate from device acceptance. Explicit acknowledgement retains the Activity evidence without establishing success. A finished acknowledged batch may be closed. An unresolved download receipt cannot be discarded while it is still needed by the batch. Concurrent or overlapping selections and duplicate module identities are refused.
+
+## Qualification boundaries
+
+Standalone Kotlin fixtures exercise the real review and journal classes and retain predecessor download/JNI coverage. Hosted Android compilation, lint and JVM tests run through the existing native Devtool workflow. Actual Magisk/KernelSU/APatch behavior, permissions, lifecycle recovery, accessibility, and reboot/rollback acceptance require controlled device verification. No local Gradle is used and no backup or safe rollback is claimed. Shared contracts remain at the exact existing source pin.

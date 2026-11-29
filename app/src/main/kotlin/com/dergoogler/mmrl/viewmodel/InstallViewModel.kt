@@ -2,44 +2,37 @@ package com.dergoogler.mmrl.viewmodel
 
 import android.app.Application
 import android.net.Uri
-import androidx.lifecycle.viewModelScope
 import com.dergoogler.mmrl.BuildConfig
-import com.dergoogler.mmrl.database.activity.ActivityHistoryRepository
-import io.github.mikeyphw.mmrl.shared.OperationKind
-import com.dergoogler.mmrl.R
-import com.dergoogler.mmrl.app.Const.CLEAR_CMD
+import com.dergoogler.mmrl.app.Const
 import com.dergoogler.mmrl.app.Event
-import com.dergoogler.mmrl.compat.MediaStoreCompat.copyToDir
-import com.dergoogler.mmrl.compat.MediaStoreCompat.getPathForUri
+import com.dergoogler.mmrl.database.activity.ActivityHistoryRepository
 import com.dergoogler.mmrl.datastore.UserPreferencesRepository
-import com.dergoogler.mmrl.ext.nullable
-import com.dergoogler.mmrl.ext.tmpDir
-import com.dergoogler.mmrl.ext.toFormattedDateSafely
-import com.dergoogler.mmrl.model.local.LocalModule
+import com.dergoogler.mmrl.download.TransferControl
 import com.dergoogler.mmrl.model.online.Blacklist
 import com.dergoogler.mmrl.platform.PlatformManager
-import com.dergoogler.mmrl.platform.content.BulkModule
-import com.dergoogler.mmrl.platform.file.SuFile
-import com.dergoogler.mmrl.platform.file.SuFile.Companion.toFormattedFileSize
 import com.dergoogler.mmrl.repository.LocalRepository
 import com.dergoogler.mmrl.repository.ModulesRepository
-import com.topjohnwu.superuser.CallbackList
+import com.dergoogler.mmrl.review.BatchJournal
+import com.dergoogler.mmrl.review.ModuleInstallReview
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.mmrlx.terminal.newSuperUserPty
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import timber.log.Timber
 import java.io.File
+import java.io.FilterInputStream
 import java.time.LocalDateTime
 import javax.inject.Inject
 
+internal data class BatchInstallBinding(val batch: String, val item: String)
+internal data class PendingInstallReview(val review: ModuleInstallReview, val activity: String, val batch: BatchInstallBinding?)
+
 @HiltViewModel
-class InstallViewModel
-@Inject
-constructor(
+class InstallViewModel @Inject constructor(
     application: Application,
     localRepository: LocalRepository,
     modulesRepository: ModulesRepository,
@@ -48,298 +41,123 @@ constructor(
 ) : TerminalViewModel(application, localRepository, modulesRepository, userPreferencesRepository) {
     val logfile get() = "Install_${LocalDateTime.now()}.log"
 
-    init {
-        Timber.d("InstallViewModel initialized")
+    internal suspend fun prepareReview(uri: Uri, binding: BatchInstallBinding?): PendingInstallReview {
+        require(uri.scheme in setOf("content", "file")) { "Only local ZIP files can be reviewed" }
+        if (uri.scheme == "file") {
+            val file = File(requireNotNull(uri.path)).canonicalFile
+            val root = Const.PUBLIC_DOWNLOADS.canonicalFile
+            require(file.path.startsWith(root.path + File.separator)) { "File URI must be in Downloads; use the document picker elsewhere" }
+        }
+        var began = false
+        var activity: String? = null
+        var staged: ModuleInstallReview? = null
+        try {
+            val expected = binding?.let { b -> withContext(Dispatchers.IO + NonCancellable) {
+                BatchJournal.use(context) { it.beginReview(b.batch, b.item) }.also { began = true }
+            } }
+            val parent = binding?.let { b -> withContext(Dispatchers.IO) { BatchJournal.use(context) { it.batch(b.batch).activity } } }
+            activity = withContext(NonCancellable) { activityHistoryRepository.beginInstallReview(parent) }
+            val job = currentCoroutineContext()
+            withContext(Dispatchers.IO) {
+                val stream = requireNotNull(context.contentResolver.openInputStream(uri)) { "ZIP cannot be opened" }
+                val checked = object : FilterInputStream(stream) {
+                    override fun read(): Int { job.ensureActive(); return super.read() }
+                    override fun read(b: ByteArray, off: Int, len: Int): Int { job.ensureActive(); return super.read(b, off, len) }
+                }
+                staged = checked.use { ModuleInstallReview.stage(File(context.cacheDir.canonicalFile, "install-review-v1"), it,
+                    expected?.digest, expected?.selection?.moduleId, TransferControl { job.ensureActive() }) }
+            }
+            val review = checkNotNull(staged)
+            val preferences = userPreferencesRepository.data.first()
+            require(!Blacklist.isBlacklisted(preferences.blacklistAlerts, getBlacklistById(review.metadata.id))) { "Module blocked by blacklist policy" }
+            return PendingInstallReview(review, checkNotNull(activity), binding)
+        } catch (failure: Throwable) {
+            withContext(Dispatchers.IO + NonCancellable) {
+                staged?.close()
+                activity?.let { id -> runCatching { if (failure is CancellationException) activityHistoryRepository.cancelled(id) else activityHistoryRepository.failed(id, "INSTALL_FAILED") } }
+                if (began && binding != null) runCatching { BatchJournal.use(context) { it.endReview(binding.batch, binding.item, failure !is CancellationException) } }
+            }
+            throw failure
+        }
     }
 
-    private val stdoutCallbackList =
-        object : CallbackList<String?>() {
-            override fun onAddElement(msg: String?) {
-                if (msg == null) return
-
-                viewModelScope.launch {
-                    log(msg)
-                }
-            }
+    internal suspend fun cancelReview(pending: PendingInstallReview) = withContext(Dispatchers.IO + NonCancellable) {
+        try { activityHistoryRepository.cancelled(pending.activity) }
+        finally {
+            pending.review.close()
+            pending.batch?.let { BatchJournal.use(context) { journal -> journal.endReview(it.batch, it.item, false) } }
         }
+    }
 
-    private val stderrCallbackList =
-        object : CallbackList<String?>() {
-            override fun onAddElement(msg: String?) {
-                if (msg == null) return
-
-                viewModelScope.launch {
-                    devLog(msg)
-                }
-            }
-        }
-
-    suspend fun installModules(uris: List<Uri>) {
-        if (!platformReadyDeferred.await()) {
-            log(R.string.platform_initialization_failed_cannot_install)
-            event = Event.FAILED
-            return
-        }
-
-        if (!PlatformManager.isAlive) {
-            log(R.string.platform_not_alive_cannot_install)
-            event = Event.FAILED
-            return
-        }
-
-        val userPreferences = userPreferencesRepository.data.first()
+    /** The only path to the privileged install command. No raw URI or persisted approval is accepted. */
+    internal suspend fun installReviewed(pending: PendingInstallReview, approval: ModuleInstallReview.Approval): Boolean {
         event = Event.LOADING
-        var allSucceeded = true
-
-        val processedModules = mutableListOf<Pair<Uri, BulkModule?>>()
-        var blacklistedModuleFound = false
-
-        withContext(Dispatchers.IO) {
-            for (uri in uris) {
-                val path = context.getPathForUri(uri)
-                if (path == null) {
-                    withContext(Dispatchers.Main) {
-                        devLog(
-                            R.string.unable_to_find_path_for_uri,
-                            uri.toString(),
-                        )
-                    }
-                    processedModules.add(uri to null)
-                    allSucceeded = false
-                    continue
-                }
-
-                if (userPreferences.strictMode && !path.endsWith(".zip")) {
-                    withContext(Dispatchers.Main) {
-                        log(
-                            R.string.is_not_a_module_file_magisk_modules_must_be_zip_files_skipping,
-                            path,
-                        )
-                    }
-                    processedModules.add(uri to null)
-                    allSucceeded = false
-                    continue
-                }
-
-                val info = PlatformManager.moduleManager.getModuleInfo(path)
-                if (info == null) {
-                    withContext(Dispatchers.Main) {
-                        devLog(
-                            R.string.unable_to_gather_module_info_of_file,
-                            path,
-                        )
-                    }
-                    processedModules.add(uri to null)
-                    allSucceeded = false
-                    continue
-                }
-
-                val blacklist = getBlacklistById(info.id.toString())
-                if (Blacklist.isBlacklisted(userPreferences.blacklistAlerts, blacklist)) {
-                    withContext(Dispatchers.Main) {
-                        log(R.string.cannot_install_blacklisted_modules_settings_security_blacklist_alerts)
-                        event = Event.FAILED
-                    }
-                    allSucceeded = false
-                    blacklistedModuleFound = true
-                    break
-                }
-                processedModules.add(uri to BulkModule(id = info.id.toString(), name = info.name))
-            }
-        }
-
-        if (blacklistedModuleFound) {
-            return
-        }
-
-        val validBulkModules = processedModules.mapNotNull { it.second }
-
-        for (item in processedModules) {
-            val uri = item.first
-            val bulkModuleInfo = item.second
-            if (bulkModuleInfo == null) {
-                continue
-            }
-
-            if (userPreferences.clearInstallTerminal && uris.size > 1) {
-                log(CLEAR_CMD)
-            }
-
-            // Persist the operation *before* invoking the privileged installer.
-            // Installer shell exit alone does not establish independently verified module state.
-            val operationId = activityHistoryRepository.beginOperation(OperationKind.INSTALL)
-            val result = try {
-                loadAndInstallModule(uri, validBulkModules)
-            } catch (failure: Exception) {
-                withContext(kotlinx.coroutines.NonCancellable) {
-                    runCatching { activityHistoryRepository.needsReconciliation(operationId) }
-                        .onFailure { failure.addSuppressed(it) }
-                }
-                throw failure
-            }
-            activityHistoryRepository.needsReconciliation(operationId)
-            if (!result) {
-                allSucceeded = false
-                withContext(Dispatchers.Main) {
-                    log(context.getString(R.string.installation_aborted_due_to_an_error))
-                }
-                break
-            }
-        }
-        event = if (allSucceeded) Event.SUCCEEDED else Event.FAILED
-    }
-
-    private val datePattern = runBlocking { userPreferencesRepository.data.first().datePattern }
-
-    private suspend fun loadAndInstallModule(
-        uri: Uri,
-        allBulkModulesInBatch: List<BulkModule>,
-    ): Boolean =
-        withContext(Dispatchers.IO) {
-            val path = context.getPathForUri(uri)
-
-            if (path != null) {
-                val moduleInfoFromPath = PlatformManager.moduleManager.getModuleInfo(path)
-                if (moduleInfoFromPath != null) {
-                    withContext<Unit>(Dispatchers.Main) {
-                        moduleInfoFromPath.let { mod ->
-                            devLog(R.string.install_view_module_info)
-                            devLog("ID: ${mod.id.id}")
-                            devLog("Name: ${mod.name}")
-                            devLog("Version: ${mod.version}")
-                            devLog("Version Code: ${mod.versionCode}")
-                            devLog("Author: ${mod.author}")
-                            devLog("Description: ${mod.description}")
-                            devLog("Update JSON: ${mod.updateJson}")
-                            devLog("State: ${mod.state}")
-                            devLog("Size: ${mod.size.toFormattedFileSize()}")
-                            devLog(
-                                "Last Updated: ${
-                                    mod.lastUpdated.toFormattedDateSafely(
-                                        datePattern
-                                    )
-                                }"
-                            )
-                            devLog("::endgroup::")
-                        }
-                    }
-                    return@withContext install(path, allBulkModulesInBatch, moduleInfoFromPath)
-                }
-            }
-
-            withContext(Dispatchers.Main) { log(R.string.copying_zip_to_temp_directory) }
-            val tmpFile =
-                context.copyToDir(uri, context.tmpDir) ?: run {
-                    withContext(Dispatchers.Main) {
-                        event = Event.FAILED
-                        log(context.getString(R.string.copying_failed))
-                    }
-                    return@withContext false
-                }
-
-            val moduleInfoFromTmp = PlatformManager.moduleManager.getModuleInfo(tmpFile.path)
-            if (moduleInfoFromTmp == null) {
-                withContext(Dispatchers.Main) {
-                    event = Event.FAILED
-                    log(R.string.unable_to_gather_module_info)
-                }
-                tmpFile.delete()
-                return@withContext false
-            }
-
-            withContext(Dispatchers.Main) {
-                devLog(R.string.install_view_module_info, moduleInfoFromTmp.toString())
-            }
-            return@withContext install(tmpFile.path, allBulkModulesInBatch, moduleInfoFromTmp)
-        }
-
-    private suspend fun install(
-        zipPath: String,
-        allBulkModulesInBatch: List<BulkModule>,
-        module: LocalModule? = null,
-    ): Boolean =
-        withContext(Dispatchers.Default) {
-            val zipFile = File(zipPath)
-            val userPreferences = userPreferencesRepository.data.first()
-
-            val installCommand = PlatformManager.moduleManager.getInstallCommand(zipPath)
-            if (installCommand.isNullOrBlank()) {
-                withContext(Dispatchers.Main) {
-                    log("Error: Failed to get install command for ${zipFile.name}")
-                }
-                return@withContext false
-            }
-
-            val env = mapOf(
-                "ASH_STANDALONE" to "1",
-                "MMRL" to "true",
-                "MMRL_VER" to BuildConfig.VERSION_NAME,
-                "MMRL_VER_CODE" to BuildConfig.VERSION_CODE.toString(),
-                "BULK_MODULES" to allBulkModulesInBatch.joinToString(" ") { it.id },
-            )
-
-            withContext(Dispatchers.Main) {
-                log(R.string.install_view_installing, zipFile.name)
-            }
-
-            /*if (!shell.isAlive) {
-                withContext(Dispatchers.Main) {
-                    log("Error: Shell is not alive. Cannot execute installation.")
-                }
-                return@withContext false
-            }*/
-
+        var intentRecorded = false
+        var dispatched = false
+        var returned = false
+        var shellSuccess = false
+        var readbackCompleted = false
+        try {
+            check(platformReadyDeferred.await() && PlatformManager.isAlive) { "Root manager unavailable" }
+            val preferences = userPreferencesRepository.data.first()
+            val review = pending.review
+            val metadata = review.metadata
+            require(!Blacklist.isBlacklisted(preferences.blacklistAlerts, getBlacklistById(metadata.id))) { "Module blocked by blacklist policy" }
+            val path = review.file.absolutePath
+            // Root manager commands quote paths with double quotes; app-private generated path only.
+            require(path.none { it in listOf('"', '$', '`', '\\') || it.isISOControl() })
+            val info = withContext(Dispatchers.IO) { review.verifyUnchanged(); PlatformManager.moduleManager.getModuleInfo(path) }
+            require(info != null && info.id.id == metadata.id && info.versionCode == metadata.versionCode && info.version == metadata.version) { "Manager metadata disagrees with reviewed ZIP" }
+            val command = PlatformManager.moduleManager.getInstallCommand(path)
+            require(!command.isNullOrBlank()) { "Root manager has no install command" }
+            val env = mapOf("ASH_STANDALONE" to "1", "MMRL" to "true", "MMRL_VER" to BuildConfig.VERSION_NAME,
+                "MMRL_VER_CODE" to BuildConfig.VERSION_CODE.toString(), "BULK_MODULES" to metadata.id)
             val emu = emulatorReady.await()
-            val result = emu.newSuperUserPty(installCommand, env)
-            val success = result.isSuccess
-            if (success) {
-                module.nullable(::insertLocal)
-
-                if (userPreferences.deleteZipFile) {
-                    deleteBySu(zipPath)
+            log("Reviewed ${metadata.id} ${metadata.version} · SHA-256 ${review.identity.digest.hex}")
+            // Persist intent before privilege. If anything fails before dispatch, explicitly record no install.
+            withContext(Dispatchers.IO + NonCancellable) {
+                pending.batch?.let { binding -> BatchJournal.use(context) { it.beginInstall(binding.batch, binding.item, pending.activity, review.identity.digest.hex, metadata.id) } }
+                intentRecorded = true
+                activityHistoryRepository.installApplying(pending.activity)
+            }
+            // Rehash the complete private snapshot immediately before the actual invocation.
+            withContext(Dispatchers.IO) { require(review.consume(approval).absolutePath == path) }
+            currentCoroutineContext().ensureActive()
+            dispatched = true
+            val result = emu.newSuperUserPty(command, env)
+            returned = true
+            shellSuccess = result.isSuccess
+            if (shellSuccess) {
+                // Cache only actual manager readback; shell success alone is not device acceptance.
+                withContext(Dispatchers.IO) {
+                    PlatformManager.moduleManager.getModuleById(info.id)?.let { localRepository.insertLocal(it) }
                 }
-            } else {
-                withContext(Dispatchers.Main) {
-                    log("Error: Installation failed for ${zipFile.name}. Exit code: ${-999/*result.code*/}")
-                    result.onFailure { devLog("Shell Error: $it") }
-                }
-                if (module != null /*&& !shell.isAlive*/) {
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            SuFile("/data/adb/modules_update/${module.id}").deleteRecursively()
-                        }.onFailure {
-                            Timber.e(
-                                it,
-                                "Failed to cleanup /data/adb/modules_update/${module.id}",
-                            )
-                        }
+                readbackCompleted = true
+                if (preferences.deleteZipFile) log("Private reviewed copy will be removed. Original download retained to prevent deletion of unreviewed bytes.")
+                log("Installer returned success. Verify device state and reboot requirements in Activity.")
+            } else log("Installer returned failure. Device state needs reconciliation; no automatic rollback or retry.")
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { log(if (dispatched) "Installer outcome is uncertain; inspect Activity before any retry." else "Installation refused before dispatch. Review the original ZIP again.") }
+        finally {
+            withContext(Dispatchers.IO + NonCancellable) {
+                try {
+                    if (dispatched) activityHistoryRepository.needsReconciliation(pending.activity)
+                    else activityHistoryRepository.failed(pending.activity, "INSTALL_FAILED")
+                } finally {
+                    try {
+                        pending.batch?.let { b -> BatchJournal.use(context) { journal ->
+                            if (dispatched) journal.endInstall(b.batch, b.item, returned && shellSuccess)
+                            else if (intentRecorded) journal.abortBeforeDispatch(b.batch, b.item, pending.activity)
+                            else journal.endReview(b.batch, b.item, true)
+                        } }
+                    } finally {
+                        // Keep an uncertain install's owned snapshot for reconciliation; do not delete a running installer's input.
+                        if (!dispatched || returned) pending.review.close()
                     }
                 }
             }
-            return@withContext success
+            event = if (returned && shellSuccess && readbackCompleted) Event.SUCCEEDED else Event.FAILED
         }
-
-    private suspend fun insertLocal(module: LocalModule) {
-        withContext(Dispatchers.IO) {
-            localRepository.insertLocal(module)
-        }
-    }
-
-    private fun deleteBySu(zipPath: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                PlatformManager.fileManager.deleteOnExit(zipPath)
-            }.onFailure {
-                Timber.e(it, "Failed to delete $zipPath via su")
-                withContext(Dispatchers.Main) {
-                    log("Warning: Failed to delete $zipPath after installation.")
-                }
-            }.onSuccess {
-                Timber.d("Deleted: $zipPath")
-                withContext(Dispatchers.Main) {
-                    devLog(R.string.deleted_zip_file, zipPath)
-                }
-            }
-        }
+        return returned && shellSuccess && readbackCompleted
     }
 }

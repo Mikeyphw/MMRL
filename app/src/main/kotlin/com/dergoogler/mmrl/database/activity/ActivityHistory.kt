@@ -182,7 +182,12 @@ class ActivityHistoryRepository @Inject constructor(
     val diagnostics: Flow<List<ActivityDiagnosticEntity>> = dao.observeDiagnostics()
 
     /** Synchronous with respect to privileged dispatch: callers await this durable write first. */
-    suspend fun beginOperation(kind: OperationKind, parentId: String? = null): String = mutex.withLock {
+    suspend fun beginOperation(kind: OperationKind, parentId: String? = null): String = begin(kind, parentId,
+        if (kind == OperationKind.DOWNLOAD) OperationPhase.PREPARING else OperationPhase.APPLYING)
+
+    internal suspend fun beginInstallReview(parentId: String? = null): String = begin(OperationKind.INSTALL, parentId, OperationPhase.INSPECTING)
+
+    private suspend fun begin(kind: OperationKind, parentId: String?, phase: OperationPhase): String = mutex.withLock {
         recoverLocked()
         val id = OperationId.parse("activity:${UUID.randomUUID()}")!!
         val parent = parentId?.let { OperationId.parse(it) ?: error("Invalid parent operation ID") }
@@ -192,8 +197,6 @@ class ActivityHistoryRepository @Inject constructor(
         }
         val time = System.currentTimeMillis().coerceAtLeast(1L)
         val initial = checkNotNull(OperationRecord.create(id, kind, OperationOrigin.USER, time, parent))
-        val phase = if (kind == OperationKind.DOWNLOAD) OperationPhase.PREPARING
-            else OperationPhase.APPLYING
         val running = checkNotNull(initial.reduce(checkNotNull(OperationEvent.of(
             id, OperationStatus.QUEUED, OperationStatus.RUNNING, phase, time + 1))))
         database.withTransaction {
@@ -206,6 +209,24 @@ class ActivityHistoryRepository @Inject constructor(
     }
 
     suspend fun beginDownload(parentId: String? = null): String = beginOperation(OperationKind.DOWNLOAD, parentId)
+
+    internal suspend fun installApplying(id: String) = transition(id, OperationStatus.RUNNING, OperationPhase.APPLYING, null, null)
+
+    internal suspend fun closeBatch(id: String, privilegedOrUncertain: Boolean) = mutex.withLock {
+        recoverLocked()
+        val old = checkNotNull(dao.find(id)?.toRecord()); require(old.kind == OperationKind.BATCH)
+        if (old.status != OperationStatus.RUNNING) return@withLock
+        val at = maxOf(System.currentTimeMillis(), old.updatedAtMillis + 1)
+        val status = if (privilegedOrUncertain) OperationStatus.RECONCILIATION_REQUIRED else OperationStatus.CANCELLED
+        val phase = if (privilegedOrUncertain) OperationPhase.WAITING_FOR_USER else OperationPhase.FINISHED
+        val updated = checkNotNull(old.reduce(checkNotNull(OperationEvent.of(old.id, old.status, status, phase, at))))
+        database.withTransaction {
+            dao.store(updated.toEntity())
+            dao.appendDiagnostic(ActivityDiagnosticEntity(operationId = id, atMillis = at,
+                code = if (privilegedOrUncertain) ActivityDiagnosticCode.RECONCILIATION_REQUIRED.name else ActivityDiagnosticCode.CANCELLED.name))
+            dao.pruneDiagnostics()
+        }
+    }
 
     suspend fun downloadPublishing(id: String) = transition(
         id, OperationStatus.RUNNING, OperationPhase.READING_BACK, null, null,
@@ -287,6 +308,21 @@ class ActivityHistoryRepository @Inject constructor(
             dao.store(updated.toEntity())
             dao.appendDiagnostic(ActivityDiagnosticEntity(
                 operationId = id, atMillis = at, code = ActivityDiagnosticCode.INTERRUPTED.name))
+            dao.pruneDiagnostics()
+        }
+    }
+
+    internal suspend fun acknowledgeInstallOutcome(id: String) = mutex.withLock {
+        recoverLocked()
+        val old = checkNotNull(dao.find(id)?.toRecord()); require(old.kind == OperationKind.INSTALL)
+        if (old.status == OperationStatus.INTERRUPTED) return@withLock
+        require(old.status == OperationStatus.RECONCILIATION_REQUIRED)
+        val at = maxOf(System.currentTimeMillis(), old.updatedAtMillis + 1)
+        val updated = checkNotNull(old.reduce(checkNotNull(OperationEvent.of(old.id, old.status,
+            OperationStatus.INTERRUPTED, OperationPhase.FINISHED, at, reconciliationReviewed = true))))
+        database.withTransaction {
+            dao.store(updated.toEntity())
+            dao.appendDiagnostic(ActivityDiagnosticEntity(operationId = id, atMillis = at, code = ActivityDiagnosticCode.INTERRUPTED.name))
             dao.pruneDiagnostics()
         }
     }

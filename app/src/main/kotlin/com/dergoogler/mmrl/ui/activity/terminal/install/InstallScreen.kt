@@ -58,7 +58,7 @@ import dev.mmrlx.terminal.TerminalEmulator.Companion.TERMINAL_CURSOR_STYLE_NONE
 import kotlinx.coroutines.launch
 
 @Composable
-fun InstallScreen(viewModel: InstallViewModel) =
+fun InstallScreen(viewModel: InstallViewModel, onRunningBack: () -> Unit = {}) =
     LocalScreenProvider {
         val scope = rememberCoroutineScope()
         val snackbarHostState = remember { SnackbarHostState() }
@@ -77,27 +77,19 @@ fun InstallScreen(viewModel: InstallViewModel) =
         }
 
         var confirmReboot by remember { mutableStateOf(false) }
-        var cancelInstall by remember { mutableStateOf(false) }
 
         val event = viewModel.event
 
-        val allowCancel = userPreferences.allowCancelInstall
+        // A privileged installer cannot promise cancellation after dispatch.
+        val allowCancel = false
 
         LaunchedEffect(focusRequester) {
             focusRequester.requestFocus()
         }
 
         val backHandler = {
-            if (allowCancel) {
-                when {
-                    event.isLoading /* && shell.isAlive */ -> cancelInstall = true
-                    event.isFinished -> (context as MMRLComponentActivity).finish()
-                }
-            } else {
-                if (event.isFinished) {
-                    (context as MMRLComponentActivity).finish()
-                }
-            }
+            if (event.isLoading) onRunningBack()
+            else if (event.isFinished) (context as MMRLComponentActivity).finish()
         }
 
         BackHandler(
@@ -146,19 +138,6 @@ fun InstallScreen(viewModel: InstallViewModel) =
             )
         }
 
-        if (cancelInstall) {
-            ConfirmDialog(
-                title = R.string.install_screen_cancel_title,
-                description = R.string.install_screen_cancel_text,
-                onClose = { cancelInstall = false },
-                onConfirm = {
-                    scope.launch {
-                        cancelInstall = false
-                        // shell.close()
-                    }
-                },
-            )
-        }
 
         Scaffold(
             modifier =

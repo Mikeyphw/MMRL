@@ -13,6 +13,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -20,6 +22,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -45,7 +51,7 @@ fun BulkBottomSheet(
     onClose: () -> Unit,
     modules: List<BulkModule>,
     bulkInstallViewModel: BulkInstallViewModel,
-    onDownload: (List<BulkModule>, Boolean) -> Unit,
+    onDownload: (List<BulkModule>) -> Unit,
 ) = BottomSheet(onDismissRequest = onClose) {
     Text(
         modifier = Modifier.padding(16.dp),
@@ -53,6 +59,14 @@ fun BulkBottomSheet(
         text = stringResource(R.string.bulk_module_install),
     )
 
+    var selected by remember(modules.map { it.id }) { mutableStateOf(modules.map { it.id }.toSet()) }
+    val chosen = modules.filter { it.id in selected }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        TextButton(onClick = { selected = modules.map { it.id }.toSet() }) { Text("Select all") }
+        TextButton(onClick = { selected = emptySet() }) { Text("Clear selection") }
+    }
+    Text("${chosen.size} selected · ${chosen.sumOf { it.versionItem.size?.toLong() ?: 0L } / 1024} KiB estimated" +
+        if (chosen.any { it.versionItem.size == null }) " (some sizes unknown)" else "", modifier = Modifier.padding(horizontal = 16.dp))
     val topBottomFade =
         Brush.verticalGradient(
             0f to Color.Transparent,
@@ -81,11 +95,14 @@ fun BulkBottomSheet(
                 items = modules,
                 key = { it.id },
             ) { module ->
-                BulkModuleItem(
-                    modifier = Modifier.animateItem(),
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = module.id in selected, onCheckedChange = { checked -> selected = if (checked) selected + module.id else selected - module.id })
+                    BulkModuleItem(
+                    modifier = Modifier.weight(1f),
                     module = module,
                     removeBulkModule = bulkInstallViewModel::removeBulkModule,
-                )
+                    )
+                }
 
                 val progress = bulkInstallViewModel.getProgress(module.versionItem)
                 if (progress != 0f) {
@@ -105,16 +122,16 @@ fun BulkBottomSheet(
     }
 
     Button(
-        enabled = modules.isNotEmpty(),
+        enabled = chosen.isNotEmpty() && chosen.size <= 32,
         modifier =
             Modifier
                 .padding(16.dp)
                 .fillMaxWidth(),
         onClick = {
-            onDownload(modules, true)
+            onDownload(chosen)
         },
     ) {
-        Text(stringResource(id = R.string.module_install))
+        Text("Create install batch")
     }
 }
 

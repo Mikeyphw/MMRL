@@ -11,7 +11,8 @@ internal object ActivityRecoveryPolicy {
     fun recover(record: OperationRecord, now: Long): OperationRecord {
         require(record.status == OperationStatus.QUEUED || record.status == OperationStatus.RUNNING)
         val mayHaveMutated = record.status == OperationStatus.RUNNING &&
-            (record.kind !in setOf(OperationKind.DOWNLOAD, OperationKind.UPDATE_CHECK) ||
+            ((record.kind !in setOf(OperationKind.DOWNLOAD, OperationKind.UPDATE_CHECK) &&
+                !(record.kind == OperationKind.INSTALL && record.phase == OperationPhase.INSPECTING)) ||
                 record.kind == OperationKind.DOWNLOAD && record.phase == OperationPhase.READING_BACK)
         val status = if (mayHaveMutated) OperationStatus.RECONCILIATION_REQUIRED else OperationStatus.INTERRUPTED
         val phase = if (mayHaveMutated) OperationPhase.WAITING_FOR_USER else OperationPhase.FINISHED
