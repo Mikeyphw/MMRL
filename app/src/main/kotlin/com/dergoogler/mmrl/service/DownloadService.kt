@@ -137,7 +137,7 @@ class DownloadService : LifecycleService() {
                         control.check()
                         val previous = store.entry(request)
                         withContext(NonCancellable) {
-                            activityId = activityHistoryRepository.beginDownload(previous.activity.takeIf { it.isNotEmpty() })
+                            activityId = activityHistoryRepository.beginDownload(previous.activity.takeIf { it.isNotEmpty() && (attempt > 1 || listener.parentActivity() == null) } ?: listener.parentActivity())
                             change(this@DownloadService, request, setOf(DownloadState.QUEUED, DownloadState.RETRY_WAIT)) {
                                 it.copy(state = DownloadState.RUNNING, attempt = attempt, activity = checkNotNull(activityId), target = targetId)
                             }
@@ -355,6 +355,8 @@ class DownloadService : LifecycleService() {
     data class TaskItem(val key: Int, val url: String, val filename: String, val title: String?, val desc: String?) : Parcelable
 
     interface IDownloadListener {
+        fun parentActivity(): String? = null
+        fun onAdmitted(id: String) {}
         fun getProgress(value: Float) {}
         fun onFileExists() {}
         fun onSuccess(file: File) {}
@@ -402,6 +404,7 @@ class DownloadService : LifecycleService() {
             }
         }
         internal fun entries(): Flow<List<DownloadEntry>> = queueFlow
+        internal fun currentEntries(context: Context): List<DownloadEntry> = queue(context).snapshot()
         internal fun retryLegacy(context: Context, row: DownloadEntry, url: String, listener: IDownloadListener) {
             require(row.expectedDigest.isEmpty() && row.state in setOf(DownloadState.INTERRUPTED, DownloadState.FAILED, DownloadState.CANCELLED))
             require(DurableDownloadQueue.identity(url) == row.source) { "Original source identity differs" }
@@ -409,6 +412,7 @@ class DownloadService : LifecycleService() {
         }
         internal suspend fun loadQueue(context: Context) = withContext(Dispatchers.IO) { queue(context).snapshot(); Unit }
         internal suspend fun removeEntry(context: Context, id: String) = withContext(Dispatchers.IO) {
+            com.dergoogler.mmrl.review.BatchJournal.retainTransfer(context, id) { currentEntries(context) }
             synchronized(this@Companion) {
                 queue(context).remove(id) { ResumableModuleTransfer(partialRoot(context), it).discard() }
                 queueFlow.value = queue(context).snapshot()
@@ -458,6 +462,7 @@ class DownloadService : LifecycleService() {
                     var request: String? = null
                     try {
                         request = reserve(context.applicationContext, task, listener, source)
+                        listener.onAdmitted(request)
                         withContext(Dispatchers.Main) {
                             ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java).putExtra(EXTRA_TASK, task)
                                 .putExtra(EXTRA_REQUEST, request))

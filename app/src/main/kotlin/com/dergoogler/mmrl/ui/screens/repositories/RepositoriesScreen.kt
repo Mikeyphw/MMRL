@@ -49,7 +49,6 @@ import com.dergoogler.mmrl.ext.none
 import com.dergoogler.mmrl.ext.rememberSaveableLazyListState
 import com.dergoogler.mmrl.ext.systemBarsPaddingEnd
 import com.dergoogler.mmrl.model.local.BulkModule
-import com.dergoogler.mmrl.ui.activity.terminal.install.InstallActivity
 import com.dergoogler.mmrl.ui.animate.slideInTopToBottom
 import com.dergoogler.mmrl.ui.animate.slideOutBottomToTop
 import com.dergoogler.mmrl.ui.component.Loading
@@ -68,7 +67,6 @@ import com.dergoogler.mmrl.viewmodel.RepositoriesViewModel
 import com.ramcosta.composedestinations.annotation.Destination
 import com.ramcosta.composedestinations.annotation.RootGraph
 import com.ramcosta.composedestinations.generated.destinations.SearchScreenDestination
-import timber.log.Timber
 import kotlin.reflect.KFunction1
 
 @Destination<RootGraph>
@@ -128,23 +126,11 @@ fun RepositoriesScreen() =
         val context = LocalContext.current
         var bulkInstallBottomSheet by remember { mutableStateOf(false) }
 
-        val bulkDownload: (List<BulkModule>, Boolean) -> Unit = { item, install ->
-            bulkInstallViewModel.downloadMultiple(
-                items = item,
-                onAllSuccess = {
-                    bulkInstallViewModel.clearBulkModules()
-                    bulkInstallBottomSheet = false
-                    if (install) {
-                        InstallActivity.start(
-                            context = context,
-                            uri = it,
-                        )
-                    }
-                },
-                onFailure = {
-                    Timber.e(it)
-                },
-            )
+        val bulkDownload: (List<BulkModule>) -> Unit = { items ->
+            bulkInstallViewModel.createBatch(context, items, onSuccess = {
+                items.forEach(bulkInstallViewModel::removeBulkModule)
+                bulkInstallBottomSheet = false
+            }, onFailure = { failure = true; message = "Batch could not be created; selection retained" })
         }
 
         if (bulkInstallBottomSheet) {

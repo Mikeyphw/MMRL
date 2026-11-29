@@ -64,6 +64,7 @@ fun ActivityHistoryScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
     SettingsScaffold(title = R.string.activity_history) {
         OutlinedButton(onClick = { context.startActivity(android.content.Intent(context, com.dergoogler.mmrl.ui.activity.DownloadQueueActivity::class.java)) }) { Text("Download queue") }
+        OutlinedButton(onClick = { context.startActivity(android.content.Intent(context, com.dergoogler.mmrl.ui.activity.BatchInstallActivity::class.java)) }) { Text("Install batches") }
         if (error != null) Item { Description(error!!) }
         if (operations.isEmpty() && totalCount == 0) {
             Item {
