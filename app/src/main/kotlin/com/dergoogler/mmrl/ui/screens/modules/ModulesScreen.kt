@@ -15,6 +15,11 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -69,6 +74,11 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
         val state by viewModel.screenState.collectAsStateWithLifecycle()
         val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
 
+        var snapshotsOpen by remember { mutableStateOf(false) }
+        if (snapshotsOpen) ModuleSnapshotsDialog(viewModel) { snapshotsOpen = false }
+        var policiesOpen by remember { mutableStateOf(false) }
+        if (policiesOpen) SavedVersionPoliciesDialog(viewModel) { policiesOpen = false }
+
         val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
         val pullToRefreshState = rememberPullToRefreshState()
@@ -106,6 +116,8 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
                     onOpenSearch = viewModel::openSearch,
                     onCloseSearch = viewModel::closeSearch,
                     setMenu = viewModel::setModulesMenu,
+                    onSnapshots = { snapshotsOpen = true },
+                    onPolicies = { policiesOpen = true },
                     scrollBehavior = scrollBehavior,
                 )
             },
@@ -178,6 +190,8 @@ private fun TopBar(
     onOpenSearch: () -> Unit,
     onCloseSearch: () -> Unit,
     setMenu: (ModulesMenu) -> Unit,
+    onSnapshots: () -> Unit,
+    onPolicies: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
     val width = currentScreenWidth()
@@ -208,6 +222,14 @@ private fun TopBar(
         },
         actions = {
             if (!isSearch) {
+                Box {
+                    var toolsOpen by remember { mutableStateOf(false) }
+                    TextButton(onClick = { toolsOpen = true }) { Text("Module tools") }
+                    DropdownMenu(expanded = toolsOpen, onDismissRequest = { toolsOpen = false }) {
+                        DropdownMenuItem(text = { Text("Snapshots") }, onClick = { toolsOpen = false; onSnapshots() })
+                        DropdownMenuItem(text = { Text("Version policies") }, onClick = { toolsOpen = false; onPolicies() })
+                    }
+                }
                 IconButton(
                     onClick = onOpenSearch,
                 ) {

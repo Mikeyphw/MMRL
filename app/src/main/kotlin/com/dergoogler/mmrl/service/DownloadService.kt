@@ -44,6 +44,7 @@ object DownloadService {
         val sourceUrl: String? = null,
         val sourceProvenance: String? = null,
         val expectedModuleId: String? = null,
+        val expectedVersionCode: Int? = null,
     )
 
     private val enqueueLock = Mutex()
@@ -73,6 +74,8 @@ object DownloadService {
     suspend fun download(context: Context, task: TaskItem, configuredPath: String): Uri {
         val manager = WorkManager.getInstance(context.applicationContext)
         val id = withContext(Dispatchers.IO) {
+            val moduleId = checkNotNull(task.expectedModuleId) { "Missing module identity" }
+            com.dergoogler.mmrl.repository.ModulePolicyStore.get(context).requireAllowed(moduleId, task.expectedVersionCode)
             require(NetworkPolicy.isHttpsUrl(task.url)) { "Download requires a safe HTTPS URL" }
             val target = DownloadPolicy.destination(configuredPath, task.filename, Const.PUBLIC_DOWNLOADS)
             val identity = DownloadPolicy.identity(target.path, task.key, task.url, task.sourceUrl,
@@ -86,7 +89,7 @@ object DownloadService {
                     .setInputData(workDataOf(
                         "url" to task.url, "target" to target.path, "identity" to identity,
                         "source" to task.sourceUrl, "provenance" to task.sourceProvenance,
-                        "module" to task.expectedModuleId, "title" to task.title, "description" to task.desc,
+                        "module" to task.expectedModuleId, "versionCode" to task.expectedVersionCode, "title" to task.title, "description" to task.desc,
                     ))
                     .addTag(tag(task.key)).addTag(DownloadWorker.TAG)
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -97,6 +100,7 @@ object DownloadService {
             }
         }
         val result = manager.getWorkInfoByIdFlow(id).filterNotNull().first { it.state.isFinished }
+        com.dergoogler.mmrl.repository.ModulePolicyStore.get(context).requireAllowed(checkNotNull(task.expectedModuleId), task.expectedVersionCode)
         return when (result.state) {
             WorkInfo.State.SUCCEEDED -> checkNotNull(result.outputData.getString("uri")).toUri()
             WorkInfo.State.CANCELLED -> throw IOException("Download cancelled")

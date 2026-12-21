@@ -94,6 +94,7 @@ fun ModuleItem(
     trailingButton:
         @Composable()
         (LiteRowScope.() -> Unit),
+    policyContent: (@Composable () -> Unit)? = null,
     isBlacklisted: Boolean = false,
     isProviderAlive: Boolean,
 ) {
@@ -299,6 +300,8 @@ fun ModuleItem(
                         ),
                 )
             }
+
+            policyContent?.invoke()
 
             when {
                 indeterminate ->

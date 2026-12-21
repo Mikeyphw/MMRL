@@ -50,11 +50,14 @@ interface JoinDao {
         version: Int = ModulesJson.CURRENT_VERSION,
     ): List<OnlineModuleEntity>
 
+    @Query("SELECT v.* FROM versions v JOIN repos r ON v.repoUrl = r.url WHERE r.enable = 1 AND r.version = :version")
+    fun getEnabledVersionsAsFlow(version: Int = ModulesJson.CURRENT_VERSION): Flow<List<VersionItemEntity>>
+
     @Query(
         "SELECT v.* " +
             "FROM versions v " +
             "JOIN repos r ON v.repoUrl = r.url " +
-            "WHERE v.id = :id AND r.enable = 1 AND r.version = :version ORDER BY v.versionCode DESC, v.repoUrl ASC",
+            "WHERE v.id = :id COLLATE NOCASE AND r.enable = 1 AND r.version = :version ORDER BY v.versionCode DESC, v.repoUrl ASC",
     )
     suspend fun getVersionById(
         id: String,
@@ -65,7 +68,7 @@ interface JoinDao {
         "SELECT v.* " +
             "FROM versions v " +
             "JOIN repos r ON v.repoUrl = r.url " +
-            "WHERE v.id = :id AND v.repoUrl = :repoUrl AND r.enable = 1 AND r.version = :version ORDER BY v.versionCode DESC, v.repoUrl ASC",
+            "WHERE v.id = :id COLLATE NOCASE AND v.repoUrl = :repoUrl AND r.enable = 1 AND r.version = :version ORDER BY v.versionCode DESC, v.repoUrl ASC",
     )
     suspend fun getVersionByIdAndUrl(
         id: String,

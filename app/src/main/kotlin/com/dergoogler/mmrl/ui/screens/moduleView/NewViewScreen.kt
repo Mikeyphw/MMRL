@@ -125,14 +125,14 @@ fun NewViewScreen(
         manager.require?.let {
             moduleAll
                 .filter { onlineModules ->
-                    onlineModules.second.id in it
+                    it.any { required -> com.dergoogler.mmrl.model.ModuleIdentity.matches(required, onlineModules.second.id) }
                 }.map { it2 -> it2.second }
         } ?: emptyList()
 
     if (viewModel.installConfirm) {
         InstallConfirmDialog(
             name = module.name,
-            requires = requires,
+            requires = requires.distinctBy { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) },
             onClose = {
                 viewModel.installConfirm = false
             },
@@ -149,17 +149,28 @@ fun NewViewScreen(
                             versionItem = item,
                         ),
                     )
-                    bulkModules.addAll(
-                        requires.map { r ->
+                    val policyStore = viewModel.policyStore
+                    val expected = manager.require.orEmpty().map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it) }.toSet()
+                    val chosen = requires.groupBy { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }.mapNotNull { (_, sources) ->
+                        sources.flatMap { r -> r.versions.map { r to it } }
+                            .filter { (r, version) -> policyStore.permits(r.id, version.versionCode) }
+                            .maxByOrNull { it.second.versionCode }
+                    }
+                    if (chosen.map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.first.id) }.toSet() != expected) {
+                        android.widget.Toast.makeText(context, "A required module has no policy-allowed version", android.widget.Toast.LENGTH_LONG).show()
+                        viewModel.installConfirm = false
+                    } else {
+                        bulkModules.addAll(
+                        chosen.map { (r, version) ->
                             BulkModule(
                                 id = r.id,
                                 name = r.name,
-                                versionItem = r.versions.first(),
+                                versionItem = version,
                             )
                         },
                     )
 
-                    bulkModules.ifNotEmpty {
+                        bulkModules.ifNotEmpty {
                         bulkInstallViewModel.downloadMultiple(
                             context = context,
                             items = bulkModules,
@@ -177,6 +188,7 @@ fun NewViewScreen(
                                 android.widget.Toast.makeText(context, err.message ?: "Download failed", android.widget.Toast.LENGTH_LONG).show()
                             },
                         )
+                        }
                     }
                 }
             },
@@ -196,6 +208,7 @@ fun NewViewScreen(
             getProgress = { viewModel.getProgress(it) },
             onCancelDownload = { viewModel.cancelDownload(it) },
             onDownload = download,
+            isAllowed = { viewModel.policyStore.policyError == null && viewModel.selectedPolicy?.permits(it.versionCode) != false },
             isBlacklisted = isBlacklisted,
         )
     }

@@ -14,6 +14,17 @@ import com.dergoogler.mmrl.stub.IMMRLApiManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.MutableStateFlow
+import com.dergoogler.mmrl.model.ModuleIdentity
+import com.dergoogler.mmrl.model.json.UpdateJson
+import com.dergoogler.mmrl.model.online.VersionItem
+import com.dergoogler.mmrl.operation.ActiveModuleOperations
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -28,6 +39,68 @@ class ModulesRepository
         private val githubTokenStore = GitHubTokenStore(context)
         private val refreshMutex = Mutex()
         private val inventoryMutex = Mutex()
+        val policyStore by lazy { ModulePolicyStore.get(context) }
+        private val updateScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val refreshGeneration = MutableStateFlow(0)
+        fun refreshUpdateCandidates() { refreshGeneration.value++ }
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        private val directUpdates by lazy {
+            combine(localRepository.getLocalAllAsFlow(), refreshGeneration) { modules, _ -> modules }
+                .mapLatest { modules ->
+                    val result = mutableMapOf<Pair<String, String>, VersionItem>()
+                    for (module in modules) {
+                        UpdateJson.loadToVersionItem(module.updateJson)?.let { result[ModuleIdentity.canonical(module.id.id) to module.updateJson] = it }
+                    }
+                    result.toMap()
+                }.stateIn(updateScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+        }
+        val eligibleUpdates by lazy {
+            combine(localRepository.getLocalAllAsFlow(), localRepository.getEnabledVersionsAsFlow(),
+                localRepository.getUpdatableTagsAsFlow(), policyStore.policies, directUpdates) { modules, versions, tags, policies, direct ->
+                val catalog = versions.groupBy { ModuleIdentity.canonical(it.id) }
+                val disabled = tags.filterNot { it.updatable }.map { ModuleIdentity.canonical(it.id) }.toSet()
+                val result = mutableMapOf<String, VersionItem>()
+                val unique = modules.groupBy { ModuleIdentity.canonical(it.id.id) }.filterValues { it.size == 1 }
+                for ((id, rows) in unique) {
+                    if (id in disabled || policyStore.policyError != null) continue
+                    val module = rows.single()
+                    val item = ModuleUpdateSelection.select(module.versionCode, listOfNotNull(direct[id to module.updateJson]) +
+                        catalog[id].orEmpty().map { it.toItem() }, policies[id])
+                    if (item != null) result[id] = item
+                }
+                result.toMap()
+            }.stateIn(updateScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+        }
+
+        suspend fun freshSnapshotInventory(): Triple<com.dergoogler.mmrl.platform.Platform, List<com.dergoogler.mmrl.platform.content.LocalModule>, Set<String>> =
+            withContext(Dispatchers.IO) {
+                inventoryMutex.withLock {
+                    val disabled = localRepository.disabledUpdateTags()
+                    ActiveModuleOperations.withStableInventory(context) {
+                        check(PlatformManager.isAlive) { "Root inventory unavailable" }
+                        val platform = PlatformManager.platform
+                        val modules = PlatformManager.moduleManager.modules
+                        check(PlatformManager.isAlive && PlatformManager.platform == platform) { "Root manager changed during inventory" }
+                        Triple(platform, modules, disabled)
+                    }
+                }
+            }
+
+        suspend fun setVersionPolicy(policy: com.dergoogler.mmrl.model.local.ModuleVersionPolicy) {
+            policyStore.setPolicy(policy) {
+                // Pin means current installed version, not a stale card or cached Room row.
+                if (policy.mode == com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode.PIN_CURRENT) {
+                    val (_, modules, _) = freshSnapshotInventory()
+                    val current = modules.singleOrNull { ModuleIdentity.matches(it.id.id, policy.moduleId) }
+                    check(current != null && current.versionCode == policy.lockedVersionCode && current.version == policy.lockedVersion) {
+                        "Installed version changed; refresh before pinning"
+                    }
+                }
+                localRepository.clearLegacyUpdateTag(policy.moduleId)
+            }
+            val physicalId = localRepository.getLocalByIdOrNull(policy.moduleId)?.id?.id ?: policy.moduleId
+            context.getSystemService(android.app.NotificationManager::class.java)?.cancel(physicalId.hashCode())
+        }
 
         suspend fun getLocalAll() =
             withContext(Dispatchers.IO) {

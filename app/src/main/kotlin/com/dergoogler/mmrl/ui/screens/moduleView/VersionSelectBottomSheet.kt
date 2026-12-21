@@ -45,6 +45,7 @@ fun VersionSelectBottomSheet(
     getProgress: @Composable (VersionItem) -> Float,
     onCancelDownload: (VersionItem) -> Unit,
     onDownload: (VersionItem, Boolean) -> Unit,
+    isAllowed: (VersionItem) -> Boolean,
 ) = BottomSheet(onDismissRequest = onClose) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -61,6 +62,7 @@ fun VersionSelectBottomSheet(
                 localVersionCode = localVersionCode,
                 isProviderAlive = isProviderAlive,
                 onDownload = { onDownload(item, it) },
+                allowed = isAllowed(item),
             )
 
             val progress = getProgress(item)
@@ -82,9 +84,10 @@ private fun VersionItem(
     isProviderAlive: Boolean,
     onDownload: (Boolean) -> Unit,
     isBlacklisted: Boolean,
+    allowed: Boolean,
 ) {
     var open by remember { mutableStateOf(false) }
-    if (open) {
+    if (open && allowed) {
         VersionItemBottomSheet(
             isBlacklisted = isBlacklisted,
             isUpdate = false,
@@ -103,7 +106,7 @@ private fun VersionItem(
         Row(
             modifier =
                 Modifier
-                    .clickable(onClick = { open = true })
+                    .clickable(enabled = allowed, onClick = { open = true })
                     .padding(all = 16.dp)
                     .fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -121,7 +124,7 @@ private fun VersionItem(
                         style = MaterialTheme.typography.bodyMedium,
                     )
 
-                    if (localVersionCode < item.versionCode) {
+                    if (allowed && localVersionCode < item.versionCode) {
                         LabelItem(
                             text = stringResource(id = R.string.module_new),
                             style =
@@ -133,6 +136,7 @@ private fun VersionItem(
                     }
                 }
 
+                if (!allowed) Text("Blocked by version policy", color = MaterialTheme.colorScheme.error)
                 Text(
                     text = stringResource(id = R.string.view_module_provided, repo.name),
                     style = MaterialTheme.typography.bodySmall,

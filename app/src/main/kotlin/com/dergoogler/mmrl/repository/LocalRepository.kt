@@ -42,6 +42,10 @@ class LocalRepository
                 list.map { it.toModule() }
             }
 
+        fun getEnabledVersionsAsFlow() = joinDao.getEnabledVersionsAsFlow()
+        fun getUpdatableTagsAsFlow() = localDao.getUpdatableTagsAsFlow()
+        suspend fun disabledUpdateTags() = localDao.getUpdatableTagAll().filterNot { it.updatable }.map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }.toSet()
+
         fun getLocalAll() = localDao.getAll()
 
         fun getLocalByIdOrNullAsFlow(id: String) =
@@ -51,7 +55,7 @@ class LocalRepository
 
         suspend fun getLocalByIdOrNull(id: String) =
             withContext(Dispatchers.IO) {
-                localDao.getByIdOrNull(id)?.toModule()
+                localDao.getByCanonicalId(id).singleOrNull()?.toModule()
             }
 
         suspend fun insertLocal(value: LocalModule) =
@@ -112,9 +116,11 @@ class LocalRepository
             )
         }
 
+        suspend fun clearLegacyUpdateTag(id: String) = withContext(Dispatchers.IO) { localDao.clearUpdatableTagForId(id) }
+
         suspend fun hasUpdatableTag(id: String) =
             withContext(Dispatchers.IO) {
-                localDao.hasUpdatableTagOrNull(id)?.updatable != false
+                id.let { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it) } !in disabledUpdateTags()
             }
 
         suspend fun clearUpdatableTag(new: List<String>) =

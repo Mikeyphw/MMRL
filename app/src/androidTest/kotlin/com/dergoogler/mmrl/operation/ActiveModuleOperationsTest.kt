@@ -15,6 +15,7 @@ class ActiveModuleOperationsTest {
             assertThrows(IllegalStateException::class.java) {
                 ActiveModuleOperations.begin(context, id.uppercase(), "action")
             }
+            assertThrows(IllegalStateException::class.java) { ActiveModuleOperations.withStableInventory(context) { Unit } }
             // Reconciliation must not clear a live operation.
             ActiveModuleOperations.reconcile(context, emptyList())
             assertThrows(IllegalStateException::class.java) {
@@ -25,6 +26,7 @@ class ActiveModuleOperationsTest {
                 ActiveModuleOperations.begin(context, id, "install")
             }
             ActiveModuleOperations.reconcile(context, emptyList())
+            ActiveModuleOperations.withStableInventory(context) { Unit }
             ActiveModuleOperations.begin(context, id, "install")
         } finally {
             ActiveModuleOperations.end(context, id, true)

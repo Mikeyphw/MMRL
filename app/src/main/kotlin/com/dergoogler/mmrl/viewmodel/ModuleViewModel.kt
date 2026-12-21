@@ -40,6 +40,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.launch
@@ -87,15 +88,12 @@ class ModuleViewModel
 
         var online: OnlineModule by mutableStateOf(OnlineModule.example())
             private set
+        var selectedPolicy by mutableStateOf(policyStore.policy(module.id))
+            private set
         val lastVersionItem by derivedStateOf {
-            val firstRepo = versions.getOrNull(0)?.first
-            val item =
-                if (firstRepo?.name == UPDATE_JSON) {
-                    versions.getOrNull(1)
-                } else {
-                    versions.getOrNull(0)
-                }
-            item?.second
+            versions.asSequence().filter { (_, item) ->
+                policyStore.policyError == null && selectedPolicy?.permits(item.versionCode) != false
+            }.maxByOrNull { it.second.versionCode }?.second
         }
         val isEmptyAbout
             get() =
@@ -108,7 +106,7 @@ class ModuleViewModel
         var local: LocalModule? by mutableStateOf(null)
             private set
 
-        private val installed get() = local?.let { it.author == online.author } ?: false
+        private val installed get() = local?.let { com.dergoogler.mmrl.model.ModuleIdentity.matches(it.id.id, online.id) } ?: false
         var notifyUpdates by mutableStateOf(false)
             private set
 
@@ -116,7 +114,7 @@ class ModuleViewModel
             get() =
                 if (notifyUpdates && installed) local!!.versionCode else Int.MAX_VALUE
         val updatableSize by derivedStateOf {
-            versions.count { it.second.versionCode > localVersionCode }
+            versions.count { it.second.versionCode > localVersionCode && selectedPolicy?.permits(it.second.versionCode) != false && policyStore.policyError == null }
         }
 
         val otherSources = mutableStateListOf<OtherSources>()
@@ -127,6 +125,13 @@ class ModuleViewModel
             Timber.d("ModuleViewModel init: ${module.id}")
             loadData()
             modulesAll()
+            viewModelScope.launch {
+                policyStore.policies.collect {
+                    selectedPolicy = it[com.dergoogler.mmrl.model.ModuleIdentity.canonical(module.id)]
+                    notifyUpdates = localRepository.hasUpdatableTag(module.id) &&
+                        selectedPolicy?.mode != com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode.IGNORE_UPDATES
+                }
+            }
         }
 
         private fun loadData() =
@@ -135,27 +140,9 @@ class ModuleViewModel
                     online = it
                 }
 
-                localRepository.getOnlineAllById(module.id).let {
-                    val filtered = it.filter { f -> f.repoUrl != repo.url }
-
-                    otherSources.addAll(
-                        filtered.map { module ->
-                            OtherSources(
-                                repo = localRepository.getRepoByUrl(module.repoUrl),
-                                online = module,
-                                state =
-                                    module.createState(
-                                        local = localRepository.getLocalByIdOrNull(module.id),
-                                        hasUpdatableTag = localRepository.hasUpdatableTag(module.id),
-                                    ),
-                            )
-                        },
-                    )
-                }
-
                 localRepository.getLocalByIdOrNull(module.id)?.let {
                     local = it
-                    notifyUpdates = localRepository.hasUpdatableTag(module.id)
+                    notifyUpdates = localRepository.hasUpdatableTag(module.id) && selectedPolicy?.mode != com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode.IGNORE_UPDATES
                 }
 
                 localRepository.getVersionByIdAndUrl(module.id, repo.url).forEach {
@@ -186,22 +173,41 @@ class ModuleViewModel
 
         private fun modulesAll() {
             combine(
-                localRepository.getOnlineAllAsFlow(),
-            ) { list ->
+                localRepository.getOnlineAllAsFlow(duplicates = true),
+                policyStore.policies,
+                localRepository.getLocalAllAsFlow(),
+                localRepository.getUpdatableTagsAsFlow(),
+            ) { list, policies, inventory, tags ->
+                val locals = inventory.groupBy { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id.id) }
+                val ignored = tags.filterNot { it.updatable }.map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }.toSet()
+                local = locals[com.dergoogler.mmrl.model.ModuleIdentity.canonical(module.id)]?.singleOrNull()
                 onlineAllFlow.value =
-                    list.first().map {
+                    list.map {
                         it.createState(
-                            local = localRepository.getLocalByIdOrNull(it.id),
-                            hasUpdatableTag = localRepository.hasUpdatableTag(it.id),
+                            local = locals[com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)]?.singleOrNull(),
+                            hasUpdatableTag = policyStore.policyError == null && com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) !in ignored,
+                            policy = policies[com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)],
                         ) to it
                     }
+                otherSources.clear()
+                otherSources.addAll(onlineAllFlow.value.filter { (_, onlineModule) ->
+                    com.dergoogler.mmrl.model.ModuleIdentity.matches(onlineModule.id, module.id) && onlineModule.repoUrl != repo.url
+                }.map { (state, onlineModule) -> OtherSources(localRepository.getRepoByUrl(onlineModule.repoUrl), onlineModule, state) })
             }.launchIn(viewModelScope)
         }
 
-        fun setUpdatesTag(updatable: Boolean) {
+        fun setUpdatesTag(updatable: Boolean) = setVersionPolicy(
+            if (updatable) com.dergoogler.mmrl.model.local.ModuleVersionPolicy.follow(module.id)
+            else com.dergoogler.mmrl.model.local.ModuleVersionPolicy.ignore(module.id)
+        )
+
+        fun setVersionPolicy(policy: com.dergoogler.mmrl.model.local.ModuleVersionPolicy) {
             viewModelScope.launch {
-                notifyUpdates = updatable
-                localRepository.insertUpdatableTag(module.id, updatable)
+                try {
+                    modulesRepository.setVersionPolicy(policy)
+                    notifyUpdates = policy.mode != com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode.IGNORE_UPDATES
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { Toast.makeText(context, error.message ?: "Policy change failed", Toast.LENGTH_LONG).show() }
             }
         }
 
@@ -225,6 +231,7 @@ class ModuleViewModel
                             sourceUrl = item.repoUrl,
                             sourceProvenance = item.sourceProvenance,
                             expectedModuleId = online.id,
+                            expectedVersionCode = item.versionCode,
                             filename = Utils.getFilename(online.name, item.version, item.versionCode, "zip"),
                             title = online.name,
                             desc = item.versionDisplay,

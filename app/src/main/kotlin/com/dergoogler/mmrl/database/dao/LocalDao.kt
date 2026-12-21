@@ -17,8 +17,8 @@ interface LocalDao {
     @Query("SELECT * FROM localModules")
     fun getAll(): List<LocalModuleEntity>
 
-    @Query("SELECT * FROM localModules WHERE id = :id LIMIT 1")
-    suspend fun getByIdOrNull(id: String): LocalModuleEntity?
+    @Query("SELECT * FROM localModules WHERE id = :id COLLATE NOCASE")
+    suspend fun getByCanonicalId(id: String): List<LocalModuleEntity>
 
     @Query("SELECT * FROM localModules WHERE id = :id LIMIT 1")
     fun getByIdOrNullAsFlow(id: String): Flow<LocalModuleEntity?>
@@ -35,11 +35,17 @@ interface LocalDao {
     @Query("SELECT * FROM localModules_updatable")
     suspend fun getUpdatableTagAll(): List<LocalModuleUpdatable>
 
+    @Query("SELECT * FROM localModules_updatable")
+    fun getUpdatableTagsAsFlow(): Flow<List<LocalModuleUpdatable>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertUpdatableTag(value: LocalModuleUpdatable)
 
     @Query("SELECT * FROM localModules_updatable WHERE id = :id LIMIT 1")
     suspend fun hasUpdatableTagOrNull(id: String): LocalModuleUpdatable?
+
+    @Query("DELETE FROM localModules_updatable WHERE id = :id COLLATE NOCASE")
+    suspend fun clearUpdatableTagForId(id: String)
 
     @Delete
     suspend fun deleteUpdatableTag(values: List<LocalModuleUpdatable>)

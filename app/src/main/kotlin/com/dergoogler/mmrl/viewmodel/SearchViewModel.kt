@@ -45,17 +45,20 @@ class SearchViewModel
             val onlineModules = localRepository.getOnlineAllAsFlow(duplicates = true)
 
             combine(
-                onlineModules,
-            ) { list ->
+                onlineModules, policyStore.policies, localRepository.getLocalAllAsFlow(), localRepository.getUpdatableTagsAsFlow(),
+            ) { list, policies, inventory, tags ->
+                val locals = inventory.groupBy { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id.id) }
+                val ignored = tags.filterNot { it.updatable }.map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }.toSet()
                 cacheFlow.value =
-                    list.first().map {
+                    list.map {
                         OtherSources(
                             repo = localRepository.getRepoByUrl(it.repoUrl),
                             online = it,
                             state =
                                 it.createState(
-                                    local = localRepository.getLocalByIdOrNull(it.id),
-                                    hasUpdatableTag = localRepository.hasUpdatableTag(it.id),
+                                    local = locals[com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)]?.singleOrNull(),
+                                    hasUpdatableTag = policyStore.policyError == null && com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) !in ignored,
+                                    policy = policies[com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)],
                                 ),
                         )
                     }

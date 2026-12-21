@@ -20,6 +20,12 @@ internal object ActiveModuleOperations {
     private fun key(id: String) = ModuleIdentity.canonical(id)
 
     @Synchronized
+    fun <T> withStableInventory(context: Context, read: () -> T): T {
+        check(live.isEmpty() && prefs(context).all.isEmpty()) { "Module operations are active or awaiting reconciliation; refresh and retry" }
+        return read()
+    }
+
+    @Synchronized
     fun begin(context: Context, id: String, action: String, expected: String? = null) {
         require(ModuleIdentity.isSafeId(id)) { "Invalid module identity" }
         val key = key(id)

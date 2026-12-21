@@ -184,7 +184,7 @@ internal fun Header() {
         val buttonTextResId =
             when {
                 local.isEmpty -> R.string.module_install
-                lastVersionItem.isEmpty && module.versionCode > local.versionCode -> R.string.module_update
+                !lastVersionItem.isEmpty && lastVersionItem.versionCode > local.versionCode -> R.string.module_update
                 else -> R.string.module_reinstall
             }
 
@@ -199,7 +199,11 @@ internal fun Header() {
             },
         ) {
             Text(
-                text = stringResource(id = buttonTextResId),
+                text = when {
+                    lastVersionItem.isEmpty && viewModel.selectedPolicy?.isLocked == true -> "Policy blocked"
+                    !local.isEmpty && !lastVersionItem.isEmpty && lastVersionItem.versionCode < local.versionCode -> "Downgrade"
+                    else -> stringResource(id = buttonTextResId)
+                },
                 maxLines = 1,
             )
         }

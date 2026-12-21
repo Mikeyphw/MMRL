@@ -18,6 +18,7 @@ import com.dergoogler.mmrl.app.utils.NotificationUtils
 import com.dergoogler.mmrl.database.AppDatabase
 import com.dergoogler.mmrl.network.NetworkPolicy
 import com.dergoogler.mmrl.repository.ModulesRepository
+import com.dergoogler.mmrl.repository.ModuleUpdateSelection
 import com.dergoogler.mmrl.datastore.UserPreferencesRepository
 import com.dergoogler.mmrl.ui.activity.MainActivity
 import dagger.hilt.EntryPoint
@@ -33,6 +34,7 @@ import kotlinx.coroutines.withContext
 @InstallIn(SingletonComponent::class)
 interface ModuleRefreshEntryPoint {
     fun database(): AppDatabase
+    fun localRepository(): com.dergoogler.mmrl.repository.LocalRepository
     fun modulesRepository(): ModulesRepository
     fun userPreferencesRepository(): UserPreferencesRepository
 }
@@ -43,21 +45,31 @@ class ModuleRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
         if (!entry.userPreferencesRepository().data.first().moduleServiceEnabled) return@withContext Result.success()
         val failures = entry.modulesRepository().getRepoAll(onlyEnable = true).count { it.isFailure }
         val database = entry.database()
-        val candidates = database.repoDao().getAll().filter { it.enable && it.isCompatible }
-            .flatMap { database.onlineDao().getAllByUrl(it.url) }
-            .groupBy { it.id }.mapValues { (_, rows) -> rows.maxByOrNull { it.versionCode } }
+        val policies = entry.modulesRepository().policyStore
         val pending = PendingIntent.getActivity(applicationContext, 0, Intent(applicationContext, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        for (local in database.localDao().getAll()) {
-            val newest = candidates[local.id] ?: continue
-            if (newest.versionCode <= local.versionCode) continue
+        val inventory = database.localDao().getAll().groupBy { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }
+        for (local in inventory.values.flatten()) {
+            if (inventory[com.dergoogler.mmrl.model.ModuleIdentity.canonical(local.id)]?.size != 1) {
+                NotificationManagerCompat.from(applicationContext).cancel(local.id.hashCode())
+                continue
+            }
+            val newest = ModuleUpdateSelection.eligible(entry.localRepository(), local.toModule(), policies)
+            if (newest == null || !policies.permits(local.id, newest.versionCode)) {
+                NotificationManagerCompat.from(applicationContext).cancel(local.id.hashCode())
+                continue
+            }
             val notification = NotificationCompat.Builder(applicationContext, NotificationUtils.CHANNEL_ID_MODULE)
                 .setSmallIcon(R.drawable.file_3d)
                 .setContentTitle(applicationContext.getString(R.string.has_a_new_update, local.name))
                 .setContentText(applicationContext.getString(R.string.update_available_from_to,
                     local.version, local.versionCode, newest.version, newest.versionCode))
                 .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true).build()
-            runCatching { NotificationManagerCompat.from(applicationContext).notify(local.id.hashCode(), notification) }
+            policies.withPolicyLock {
+                if (policies.permits(local.id, newest.versionCode)) {
+                    runCatching { NotificationManagerCompat.from(applicationContext).notify(local.id.hashCode(), notification) }
+                } else NotificationManagerCompat.from(applicationContext).cancel(local.id.hashCode())
+            }
         }
         when {
             failures > 0 && runAttemptCount < 2 -> Result.retry()

@@ -76,11 +76,16 @@ class RepositoryViewModel
             combine(
                 onlineModules,
                 repositoryMenu,
-            ) { list, menu ->
+                policyStore.policies,
+                localRepository.getLocalAllAsFlow(),
+                localRepository.getUpdatableTagsAsFlow(),
+            ) { list, menu, policies, inventory, tags ->
+                val locals = inventory.groupBy { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id.id) }
+                val ignored = tags.filterNot { it.updatable }.map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }.toSet()
                 cacheFlow.value =
                     list
                         .map {
-                            val local = localRepository.getLocalByIdOrNull(it.id)
+                            val local = locals[com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)]?.singleOrNull()
                             val versionsList = it.versions.toMutableList()
 
                             if (local != null) {
@@ -92,7 +97,8 @@ class RepositoryViewModel
 
                             it.copy(versions = versionsList).createState(
                                 local = local,
-                                hasUpdatableTag = localRepository.hasUpdatableTag(it.id),
+                                hasUpdatableTag = policyStore.policyError == null && com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) !in ignored,
+                                policy = policies[com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)],
                             ) to it.copy(versions = versionsList)
                         }.sortedWith(
                             comparator(menu.option, menu.descending),
