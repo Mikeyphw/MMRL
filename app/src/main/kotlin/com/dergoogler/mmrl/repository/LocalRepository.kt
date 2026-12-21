@@ -131,6 +131,19 @@ class LocalRepository
 
         fun getRepoAllAsFlow() = repoDao.getAllAsFlow()
 
+        fun browserCatalogAsFlow() =
+            database.invalidationTracker.createFlow("repos", "onlineModules", "versions").map {
+                database.withTransaction {
+                    repoDao.getAll().map { repo ->
+                        com.dergoogler.mmrl.model.unified.BrowserRepository(repo,
+                            onlineDao.getAllByUrl(repo.url).map { module ->
+                                module.toModule(versionDao.getByIdAndUrl(module.id, repo.url).map { it.toItem() })
+                            })
+                    }
+                }
+            }
+
+
         suspend fun getRepoAll() =
             withContext(Dispatchers.IO) {
                 repoDao.getAll()

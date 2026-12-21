@@ -100,4 +100,21 @@ class CatalogPersistenceTest {
         assertTrue(runCatching { repository.replaceCatalog(a, catalog(4, "a.example")) }.isFailure)
         assertEquals(listOf(b.url), repository.getRepoAll().map { it.url })
     }
+
+    @Test
+    fun browserObservesDisabledCatalogAndExactVersionEvidence() = runBlocking {
+        val a = Repo("https://a.example")
+        val b = Repo("https://b.example")
+        repository.replaceCatalog(a, catalog(2, "a.example"), allowCreate = true)
+        repository.replaceCatalog(b, catalog(3, "b.example"), allowCreate = true)
+        repository.insertRepo(repository.getRepoByUrl(b.url).copy(enable = false))
+        val evidence = repository.browserCatalogAsFlow().first()
+        assertEquals(2, evidence.size)
+        assertTrue(evidence.single { it.repo.url == a.url }.enabled)
+        val disabled = evidence.single { it.repo.url == b.url }
+        assertTrue(!disabled.enabled)
+        assertEquals(b.url, disabled.modules.single().versions.single().repoUrl)
+        assertEquals(3, disabled.modules.single().versions.single().versionCode)
+        assertEquals(1, repository.getOnlineAllAsFlow(duplicates = true).first().size)
+    }
 }

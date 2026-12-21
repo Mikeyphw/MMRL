@@ -1,6 +1,10 @@
 package com.dergoogler.mmrl.viewmodel
 
 import android.app.Application
+import android.os.Build
+import com.dergoogler.mmrl.model.unified.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.lazy.LazyListState
@@ -111,6 +115,72 @@ class ModulesViewModel
             isLoadingFlow.update { false }
         }
 
+
+        private val browserDevice = PlatformManager.isAliveFlow.map { alive ->
+            withContext(Dispatchers.IO) {
+                BrowserDevice(Build.VERSION.SDK_INT, Build.MODEL, Build.SUPPORTED_ABIS.toList(),
+                    PlatformManager.platform, if (alive) runCatching { PlatformManager.get(0) { moduleManager.versionCode } }.getOrNull() else null, alive && PlatformManager.isAlive)
+            }
+        }
+
+        private val browserInputs = combine(
+            localRepository.getLocalAllAsFlow(), localRepository.browserCatalogAsFlow(),
+            modulesRepository.directUpdates, policyStore.policies, localRepository.getUpdatableTagsAsFlow(),
+        ) { locals, repos, direct, policies, tags ->
+            BrowserInputs(locals, repos, direct, policies, tags.filterNot { it.updatable }.map {
+                com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)
+            }.toSet())
+        }
+        private data class BrowserInputs(
+            val locals: List<LocalModule>, val repos: List<BrowserRepository>,
+            val direct: Map<Pair<String, String>, VersionItem>,
+            val policies: Map<String, com.dergoogler.mmrl.model.local.ModuleVersionPolicy>,
+            val ignored: Set<String>,
+        )
+
+        val browserRows = combine(browserInputs, browserDevice, localRepository.getAllBlacklistEntriesAsFlow(),
+            userPreferencesRepository.data) { inputs, device, blacklist, prefs ->
+            withContext(Dispatchers.Default) {
+                UnifiedBrowser.build(inputs.locals, inputs.repos, inputs.direct, inputs.policies, inputs.ignored,
+                    blacklist.filter { com.dergoogler.mmrl.model.online.Blacklist.isBlacklisted(prefs.blacklistAlerts, it) }
+                        .map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }.toSet(),
+                    policyStore.policyError != null, device)
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        private val refreshingSources = mutableStateListOf<String>()
+        fun isRefreshingSource(url: String) = url in refreshingSources
+        fun refreshSource(url: String) {
+            if (url in refreshingSources) return
+            refreshingSources.add(url)
+            viewModelScope.launch {
+                try {
+                    val repo = localRepository.getRepoAll().singleOrNull { it.url == url }
+                    check(repo != null && repo.enable) { "Repository is no longer enabled" }
+                    modulesRepository.getRepo(repo).getOrThrow()
+                    Toast.makeText(context, "Repository refreshed", Toast.LENGTH_SHORT).show()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) {
+                    Timber.w("Source refresh failed: %s", error.javaClass.simpleName)
+                    Toast.makeText(context, "Refresh failed or partial; cached catalog retained", Toast.LENGTH_LONG).show()
+                } finally { refreshingSources.remove(url) }
+            }
+        }
+
+        fun openVariant(variant: BrowserVariant, onOpen: (com.dergoogler.mmrl.database.entity.Repo, com.dergoogler.mmrl.model.online.OnlineModule) -> Unit) {
+            viewModelScope.launch {
+                try {
+                val repo = localRepository.getRepoAll().singleOrNull { it.url == variant.repository.repo.url }
+                val current = localRepository.getOnlineAllByIdAndUrl(variant.module.id, variant.repository.repo.url).singleOrNull()
+                if (repo == null || !repo.enable || !repo.isCompatible || current == null) {
+                    Toast.makeText(context, "Source changed; refresh the browser", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                onOpen(repo, current)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { Toast.makeText(context, "Cannot open source; refresh the browser", Toast.LENGTH_LONG).show() }
+            }
+        }
 
         private val opsTasks = mutableStateListOf<ModId>()
         private fun mutateModule(module: LocalModule, target: State, useShell: Boolean) {
@@ -360,6 +430,30 @@ class ModulesViewModel
             if (!activeDownloads.add(key)) return
             viewModelScope.launch {
                 try {
+                    val current = localRepository.getLocalAllAsFlow().first().filter {
+                        com.dergoogler.mmrl.model.ModuleIdentity.matches(it.id.id, module.id.id)
+                    }.singleOrNull()
+                    check(current != null && current.id == module.id && current.versionCode == module.versionCode &&
+                        current.state in listOf(State.ENABLE, State.DISABLE)) { "Installed module changed; refresh first" }
+                    check(policyStore.permits(module.id.id, item.versionCode) && localRepository.hasUpdatableTag(module.id.id)) { "Version policy no longer permits this update" }
+                    check(item.versionCode > current.versionCode) { "Update is no longer newer" }
+                    val blacklist = getBlacklistById(module.id.id)
+                    check(!Blacklist.isBlacklisted(userPreferencesRepository.data.first().blacklistAlerts, blacklist)) { "Module is blacklisted" }
+                    if (item.repoUrl.isNotBlank()) {
+                        val source = localRepository.getRepoAll().singleOrNull { it.url == item.repoUrl }
+                        check(source != null && source.enable && source.isCompatible) { "Update source is unavailable" }
+                        val matches = localRepository.getOnlineAllByUrl(item.repoUrl).filter {
+                            com.dergoogler.mmrl.model.ModuleIdentity.matches(it.id, module.id.id)
+                        }
+                        val device = withContext(Dispatchers.IO) {
+                            BrowserDevice(Build.VERSION.SDK_INT, Build.MODEL, Build.SUPPORTED_ABIS.toList(),
+                                PlatformManager.platform, if (PlatformManager.isAlive) PlatformManager.get(0) { moduleManager.versionCode } else null,
+                                PlatformManager.isAlive)
+                        }
+                        check(matches.singleOrNull()?.let { it.versions.contains(item) && UnifiedBrowser.compatible(it, device) } == true) { "Update source changed or is incompatible" }
+                    } else {
+                        check(modulesRepository.directUpdates.value[com.dergoogler.mmrl.model.ModuleIdentity.canonical(module.id.id) to current.updateJson] == item) { "Direct update metadata changed" }
+                    }
                     DownloadService.ensurePermission(context)
                     val uri = DownloadService.download(
                         context,
