@@ -111,7 +111,8 @@ constructor(
                     val info = checkNotNull(PlatformManager.moduleManager.getModuleInfo(file.path)) { "Cannot inspect module ZIP" }
                     policyStore.requireAllowed(archiveId, info.versionCode)
                     require(info.id.id == archiveId && com.dergoogler.mmrl.model.ModuleIdentity.isSafeId(info.id.id)) { "Invalid module ID" }
-                    require(!Blacklist.isBlacklisted(preferences.blacklistAlerts, getBlacklistById(info.id.id))) {
+                    require(!Blacklist.blocksModule(preferences.blacklistAlerts,
+                        localRepository.getAllBlacklistEntriesAsFlow().first(), info.id.id)) {
                         "Installation blocked by module blacklist"
                     }
                     Triple(uri, file, info)
@@ -192,6 +193,10 @@ constructor(
             val emu = emulatorReady.await()
             val moduleId = module?.id?.id ?: return@withContext false
             policyStore.withPolicyLock {
+                require(!Blacklist.blocksModule(userPreferencesRepository.data.first().blacklistAlerts,
+                    localRepository.getAllBlacklistEntriesAsFlow().first(), moduleId)) {
+                    "Installation blocked by module blacklist"
+                }
                 policyStore.requireAllowed(moduleId, checkNotNull(module).versionCode)
                 policyStore.requireAllowed(moduleId, com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy.moduleProperties(zipFile)["versionCode"]?.toIntOrNull())
                 com.dergoogler.mmrl.operation.ActiveModuleOperations.begin(context, moduleId, "install", checkNotNull(module).versionCode.toString())

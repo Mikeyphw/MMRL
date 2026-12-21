@@ -293,6 +293,44 @@ index 69d8dfdb99a44c262e4392aab8884d6528fdcb0e..4c06c11e27d0e8dddb07c9a05e717305
                  }
  
              if (result.isSuccess) {
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/model/online/Blacklist.kt b/app/src/main/kotlin/com/dergoogler/mmrl/model/online/Blacklist.kt
+index aafad0436b79ab48eb383906bcb3ee2c3cc846d6..212207321304f0e4373585b29f451d28cbe405bf 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/model/online/Blacklist.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/model/online/Blacklist.kt
+@@ -6,6 +6,7 @@ import androidx.compose.runtime.derivedStateOf
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.remember
+ import com.dergoogler.mmrl.ext.isNotNullOrBlank
++import com.dergoogler.mmrl.model.ModuleIdentity
+ import com.dergoogler.mmrl.ui.providable.LocalUserPreferences
+ import com.squareup.moshi.JsonClass
+ import kotlinx.serialization.Serializable
+@@ -48,13 +49,24 @@ data class Blacklist(
+         @Composable
+         fun isBlacklisted(blacklist: Blacklist?): State<Boolean> {
+             val alerts = LocalUserPreferences.current.blacklistAlerts
+-            return remember {
++            return remember(alerts, blacklist) {
+                 derivedStateOf {
+                     isBlacklisted(alerts, blacklist)
+                 }
+             }
+         }
+ 
++        /** The browser and execution gates share the same canonical module identity. */
++        fun blockedIds(enabled: Boolean, entries: Iterable<Blacklist>): Set<String> =
++            entries.asSequence()
++                .filter { isBlacklisted(enabled, it) }
++                .map { ModuleIdentity.canonical(it.id) }
++                .filter { it.isNotEmpty() }
++                .toSet()
++
++        fun blocksModule(enabled: Boolean, entries: Iterable<Blacklist>, moduleId: String): Boolean =
++            ModuleIdentity.canonical(moduleId) in blockedIds(enabled, entries)
++
+         @OptIn(ExperimentalContracts::class)
+         fun isBlacklisted(
+             enabled: Boolean,
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/model/online/OnlineModule.kt b/app/src/main/kotlin/com/dergoogler/mmrl/model/online/OnlineModule.kt
 index 3b91267a7319604d7443c1e014759f48184290d4..f7d0699dd976b536f3bf95115828d77f8e441840 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/model/online/OnlineModule.kt
@@ -658,7 +696,7 @@ index b67d765ea6032ec055ea45b32f18a7b1c90cf544..3edab2d63ca67c763820301d2046741f
          Result.failure(e)
      }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt b/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt
-index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..13a85f0d270ef9df49459108b8b9383b04f40718 100644
+index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..c227591294a8b2548f3266ec33da45acb00013e7 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt
 @@ -1,5 +1,7 @@
@@ -731,7 +769,27 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..13a85f0d270ef9df49459108b8b9383b
              }
  
          suspend fun clearUpdatableTag(new: List<String>) =
-@@ -139,49 +155,13 @@ class LocalRepository
+@@ -115,6 +131,19 @@ class LocalRepository
+ 
+         fun getRepoAllAsFlow() = repoDao.getAllAsFlow()
+ 
++        fun browserCatalogAsFlow() =
++            database.invalidationTracker.createFlow("repos", "onlineModules", "versions").map {
++                database.withTransaction {
++                    repoDao.getAll().map { repo ->
++                        com.dergoogler.mmrl.model.unified.BrowserRepository(repo,
++                            onlineDao.getAllByUrl(repo.url).map { module ->
++                                module.toModule(versionDao.getByIdAndUrl(module.id, repo.url).map { it.toItem() })
++                            })
++                    }
++                }
++            }
++
++
+         suspend fun getRepoAll() =
+             withContext(Dispatchers.IO) {
+                 repoDao.getAll()
+@@ -139,49 +168,13 @@ class LocalRepository
  
          fun getOnlineAllAsFlow(duplicates: Boolean = false) =
              joinDao.getOnlineAllAsFlow().map { list ->
@@ -784,7 +842,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..13a85f0d270ef9df49459108b8b9383b
              }
  
          suspend fun getOnlineByIdAndUrl(
-@@ -193,7 +173,7 @@ class LocalRepository
+@@ -193,7 +186,7 @@ class LocalRepository
  
          suspend fun getOnlineAllById(id: String) =
              withContext(Dispatchers.IO) {
@@ -793,7 +851,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..13a85f0d270ef9df49459108b8b9383b
              }
  
          suspend fun getOnlineAllByUrl(url: String) =
-@@ -205,10 +185,29 @@ class LocalRepository
+@@ -205,10 +198,29 @@ class LocalRepository
              id: String,
              repoUrl: String,
          ) = withContext(Dispatchers.IO) {
@@ -825,7 +883,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..13a85f0d270ef9df49459108b8b9383b
              list: List<OnlineModule>,
              repoUrl: String,
          ) = withContext(Dispatchers.IO) {
-@@ -236,7 +235,7 @@ class LocalRepository
+@@ -236,7 +248,7 @@ class LocalRepository
              )
          }
  
@@ -835,7 +893,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..13a85f0d270ef9df49459108b8b9383b
                  versionDao.deleteByUrl(repoUrl)
                  onlineDao.deleteByUrl(repoUrl)
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt b/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
-index f81edcdbf8a68be3b467385a82bfad7fd05db025..4cd4b8d11904dd2a481a7400e82ad4ed72df5313 100644
+index f81edcdbf8a68be3b467385a82bfad7fd05db025..762a868f853451bf1139ba9e731535b401e9e7f7 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
 @@ -1,13 +1,30 @@
@@ -884,7 +942,7 @@ index f81edcdbf8a68be3b467385a82bfad7fd05db025..4cd4b8d11904dd2a481a7400e82ad4ed
 +        private val refreshGeneration = MutableStateFlow(0)
 +        fun refreshUpdateCandidates() { refreshGeneration.value++ }
 +        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-+        private val directUpdates by lazy {
++        val directUpdates by lazy {
 +            combine(localRepository.getLocalAllAsFlow(), refreshGeneration) { modules, _ -> modules }
 +                .mapLatest { modules ->
 +                    val result = mutableMapOf<Pair<String, String>, VersionItem>()
@@ -2534,7 +2592,7 @@ index 51251cc814ea34dda5a24d43f76b832d733fe122..8dc8f52f9e0a9912697045cb7d05e0f0
                  else ->
                      HorizontalDivider(
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
-index b7d998cae1dc72c5c985f65394048c5834d73951..d16894c62e88fbc89b892bab8a4e0aaa595b867c 100644
+index b7d998cae1dc72c5c985f65394048c5834d73951..a14480b4d6f927fad37581e96b96cfe35673eec6 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
 @@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.items
@@ -2546,10 +2604,56 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..d16894c62e88fbc89b892bab8a4e0aaa
  import androidx.compose.material3.Text
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.CompositionLocalProvider
-@@ -151,8 +153,15 @@ private fun ModuleItem(
+@@ -87,7 +89,7 @@ fun ScaffoldScope.ModulesList(
+                 CompositionLocalProvider(
+                     LocalModule provides module,
+                 ) {
+-                    ModuleItem(
++                    InstalledModuleCard(
+                         viewModel = viewModel,
+                         onDownload = onDownload,
+                         isProviderAlive = isProviderAlive,
+@@ -110,25 +112,21 @@ fun ScaffoldScope.ModulesList(
+ }
  
-     val isBlacklisted by Blacklist.isBlacklisted(blacklist)
+ @Composable
+-private fun ModuleItem(
++internal fun InstalledModuleCard(
+     onDownload: (LocalModule, VersionItem, Boolean) -> Unit,
+     viewModel: ModulesViewModel,
+     isProviderAlive: Boolean,
++    selectedUpdate: VersionItem? = null,
++    useUnifiedSelection: Boolean = false,
+ ) {
+     val context = LocalContext.current
+     val module = LocalModule.current
+     val userPreferences = LocalUserPreferences.current
  
+-    val ops = remember(userPreferences.useShellForModuleStateChange, module.state) {
+-        viewModel.createModuleOps(
+-            userPreferences.useShellForModuleStateChange,
+-            module,
+-        )
+-    }
++    val ops = viewModel.createModuleOps(userPreferences.useShellForModuleStateChange, module)
+ 
+-    val blacklist = remember(module.id) {
+-        viewModel.getBlacklist(module.id.toString())
+-    }
++    val blacklist by remember(viewModel) { viewModel.localRepository.getAllBlacklistEntriesAsFlow() }
++        .collectAsStateWithLifecycle(initialValue = emptyList())
+ 
+     val isModuleSwitchChecked = remember(module.state) {
+         module.state == State.ENABLE
+@@ -149,10 +147,18 @@ private fun ModuleItem(
+         isProviderAlive && module.state != State.REMOVE && module.state != State.DISABLE
+     }
+ 
+-    val isBlacklisted by Blacklist.isBlacklisted(blacklist)
++    val isBlacklisted = Blacklist.blocksModule(userPreferences.blacklistAlerts, blacklist, module.id.id)
+ 
+-    val item = viewModel.getVersionItem(module)
+-    val progress = viewModel.getProgress(item)
 +    val policies by viewModel.policyStore.policies.collectAsStateWithLifecycle()
 +    val tags by viewModel.localRepository.getUpdatableTagsAsFlow().collectAsStateWithLifecycle(initialValue = emptyList())
 +    val legacyIgnored = tags.any { !it.updatable && com.dergoogler.mmrl.model.ModuleIdentity.matches(it.id, module.id.id) }
@@ -2557,13 +2661,13 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..d16894c62e88fbc89b892bab8a4e0aaa
 +    var editingPolicy by remember { mutableStateOf(false) }
 +    if (editingPolicy) VersionPolicyDialog(module.id.id, module.name, module, policy, viewModel.policyStore.policyError,
 +        onDismiss = { editingPolicy = false }, onSave = { viewModel.setVersionPolicy(it) })
-     val item = viewModel.getVersionItem(module)
--    val progress = viewModel.getProgress(item)
++    val defaultItem = viewModel.getVersionItem(module)
++    val item = if (useUnifiedSelection) selectedUpdate else defaultItem
 +    val progress = viewModel.getProgress(item, module.id.id)
  
      var open by remember { mutableStateOf(false) }
  
-@@ -169,6 +178,7 @@ private fun ModuleItem(
+@@ -169,6 +175,7 @@ private fun ModuleItem(
          isProviderAlive = isProviderAlive,
          isBlacklisted = isBlacklisted,
          progress = progress,
@@ -2571,7 +2675,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..d16894c62e88fbc89b892bab8a4e0aaa
          indeterminate = ops.isOpsRunning,
          alpha =
              when (module.state) {
-@@ -194,6 +204,9 @@ private fun ModuleItem(
+@@ -194,6 +201,9 @@ private fun ModuleItem(
                  else -> {}
              }
          },
@@ -2582,7 +2686,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..d16894c62e88fbc89b892bab8a4e0aaa
              module.hasAction.rememberTrue {
                  ActionButton(
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt
-index f2957e11f99764f71b816db0a432546f5e879cbe..58cb3c7c738f8e0c0fc46c91ff46ad4e16d65b5e 100644
+index f2957e11f99764f71b816db0a432546f5e879cbe..3b9b855d815ef2ed36f298f2082ecd626c294ae0 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt
 @@ -15,6 +15,11 @@ import androidx.compose.material3.FloatingActionButton
@@ -2597,20 +2701,28 @@ index f2957e11f99764f71b816db0a432546f5e879cbe..58cb3c7c738f8e0c0fc46c91ff46ad4e
  import androidx.compose.material3.TopAppBarDefaults
  import androidx.compose.material3.TopAppBarScrollBehavior
  import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-@@ -69,6 +74,11 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
-         val state by viewModel.screenState.collectAsStateWithLifecycle()
-         val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+@@ -64,10 +69,13 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
+         val userPrefs = LocalUserPreferences.current
+         val context = LocalContext.current
  
+-        val list by viewModel.local.collectAsStateWithLifecycle()
+         val query by viewModel.query.collectAsStateWithLifecycle()
+         val state by viewModel.screenState.collectAsStateWithLifecycle()
+-        val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
++
 +        var snapshotsOpen by remember { mutableStateOf(false) }
 +        if (snapshotsOpen) ModuleSnapshotsDialog(viewModel) { snapshotsOpen = false }
 +        var policiesOpen by remember { mutableStateOf(false) }
 +        if (policiesOpen) SavedVersionPoliciesDialog(viewModel) { policiesOpen = false }
-+
+ 
          val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
  
-         val pullToRefreshState = rememberPullToRefreshState()
-@@ -85,7 +95,7 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
-                 if (install) {
+@@ -82,10 +90,10 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
+ 
+         val download: (LocalModule, VersionItem, Boolean) -> Unit = { module, item, install ->
+             viewModel.downloader(context, module, item) {
+-                if (install) {
++                if (install && viewModel.isProviderAlive) {
                      InstallActivity.start(
                          context = context,
 -                        uri = it.toUri(),
@@ -2618,7 +2730,7 @@ index f2957e11f99764f71b816db0a432546f5e879cbe..58cb3c7c738f8e0c0fc46c91ff46ad4e
                      )
                  }
              }
-@@ -106,6 +116,8 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
+@@ -106,6 +114,8 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
                      onOpenSearch = viewModel::openSearch,
                      onCloseSearch = viewModel::closeSearch,
                      setMenu = viewModel::setModulesMenu,
@@ -2627,7 +2739,41 @@ index f2957e11f99764f71b816db0a432546f5e879cbe..58cb3c7c738f8e0c0fc46c91ff46ad4e
                      scrollBehavior = scrollBehavior,
                  )
              },
-@@ -178,6 +190,8 @@ private fun TopBar(
+@@ -128,17 +138,6 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
+             },
+             contentWindowInsets = WindowInsets.none,
+         ) { innerPadding ->
+-            if (isLoading) {
+-                Loading()
+-            }
+-
+-            if (list.isEmpty() && !isLoading) {
+-                PageIndicator(
+-                    icon = R.drawable.keyframes,
+-                    text = if (viewModel.isSearch) R.string.search_empty else R.string.modules_empty,
+-                )
+-            }
+-
+             PullToRefreshBox(
+                 state = pullToRefreshState,
+                 isRefreshing = state.isRefreshing,
+@@ -158,14 +157,7 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
+                     )
+                 },
+             ) {
+-                this@Scaffold.ModulesList(
+-                    innerPadding = innerPadding,
+-                    list = list,
+-                    state = viewModel.listState,
+-                    viewModel = viewModel,
+-                    onDownload = download,
+-                    isProviderAlive = viewModel.isProviderAlive,
+-                )
++                UnifiedBrowserPanel(innerPadding, query, viewModel, download)
+             }
+         }
+     }
+@@ -178,6 +170,8 @@ private fun TopBar(
      onOpenSearch: () -> Unit,
      onCloseSearch: () -> Unit,
      setMenu: (ModulesMenu) -> Unit,
@@ -2636,7 +2782,7 @@ index f2957e11f99764f71b816db0a432546f5e879cbe..58cb3c7c738f8e0c0fc46c91ff46ad4e
      scrollBehavior: TopAppBarScrollBehavior,
  ) {
      val width = currentScreenWidth()
-@@ -208,6 +222,14 @@ private fun TopBar(
+@@ -208,6 +202,14 @@ private fun TopBar(
          },
          actions = {
              if (!isSearch) {
@@ -3296,7 +3442,7 @@ index 4cfc2f8841c1cabb19f73309dd0ae2f29956484a..2bb9d5009f1c2ff0bbee4158de1572b9
  
              return progress
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt
-index f71a194d6410ca03793f2f2b446e90698918fa33..0d0076b7d97ee0861be566fafdc271c3bc0df3a5 100644
+index f71a194d6410ca03793f2f2b446e90698918fa33..62c7cf83517c00858d15a0c7b8d211c507b20df2 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt
 @@ -25,6 +25,7 @@ import com.topjohnwu.superuser.CallbackList
@@ -3307,7 +3453,7 @@ index f71a194d6410ca03793f2f2b446e90698918fa33..0d0076b7d97ee0861be566fafdc271c3
  import kotlinx.coroutines.flow.first
  import kotlinx.coroutines.launch
  import kotlinx.coroutines.runBlocking
-@@ -72,172 +73,86 @@ constructor(
+@@ -72,172 +73,87 @@ constructor(
          }
  
      suspend fun installModules(uris: List<Uri>) {
@@ -3384,7 +3530,8 @@ index f71a194d6410ca03793f2f2b446e90698918fa33..0d0076b7d97ee0861be566fafdc271c3
 +                    val info = checkNotNull(PlatformManager.moduleManager.getModuleInfo(file.path)) { "Cannot inspect module ZIP" }
 +                    policyStore.requireAllowed(archiveId, info.versionCode)
 +                    require(info.id.id == archiveId && com.dergoogler.mmrl.model.ModuleIdentity.isSafeId(info.id.id)) { "Invalid module ID" }
-+                    require(!Blacklist.isBlacklisted(preferences.blacklistAlerts, getBlacklistById(info.id.id))) {
++                    require(!Blacklist.blocksModule(preferences.blacklistAlerts,
++                        localRepository.getAllBlacklistEntriesAsFlow().first(), info.id.id)) {
 +                        "Installation blocked by module blacklist"
                      }
 -                    processedModules.add(uri to null)
@@ -3545,7 +3692,7 @@ index f71a194d6410ca03793f2f2b446e90698918fa33..0d0076b7d97ee0861be566fafdc271c3
      private suspend fun install(
          zipPath: String,
          allBulkModulesInBatch: List<BulkModule>,
-@@ -275,56 +190,30 @@ constructor(
+@@ -275,56 +191,34 @@ constructor(
              }*/
  
              val emu = emulatorReady.await()
@@ -3576,6 +3723,10 @@ index f71a194d6410ca03793f2f2b446e90698918fa33..0d0076b7d97ee0861be566fafdc271c3
 -                }
 +            val moduleId = module?.id?.id ?: return@withContext false
 +            policyStore.withPolicyLock {
++                require(!Blacklist.blocksModule(userPreferencesRepository.data.first().blacklistAlerts,
++                    localRepository.getAllBlacklistEntriesAsFlow().first(), moduleId)) {
++                    "Installation blocked by module blacklist"
++                }
 +                policyStore.requireAllowed(moduleId, checkNotNull(module).versionCode)
 +                policyStore.requireAllowed(moduleId, com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy.moduleProperties(zipFile)["versionCode"]?.toIntOrNull())
 +                com.dergoogler.mmrl.operation.ActiveModuleOperations.begin(context, moduleId, "install", checkNotNull(module).versionCode.toString())
@@ -4030,10 +4181,29 @@ index 434401884092ab7ce317d460de7427f8ab060594..6cc3061dd4006a2871877e55b8297ec7
                  )
  
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
-index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab2ae8c741 100644
+index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..34e1e5491cd5af69d4d8959c6e8232a12f66a4a7 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
-@@ -30,6 +30,7 @@ import com.dergoogler.mmrl.platform.content.ModuleCompatibility
+@@ -1,6 +1,10 @@
+ package com.dergoogler.mmrl.viewmodel
+ 
+ import android.app.Application
++import android.os.Build
++import com.dergoogler.mmrl.model.unified.*
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
+ import android.content.Context
+ import android.widget.Toast
+ import androidx.compose.foundation.lazy.LazyListState
+@@ -22,6 +26,7 @@ import com.dergoogler.mmrl.datastore.model.Option
+ import com.dergoogler.mmrl.model.json.UpdateJson
+ import com.dergoogler.mmrl.model.local.LocalModule
+ import com.dergoogler.mmrl.model.local.State
++import com.dergoogler.mmrl.model.online.Blacklist
+ import com.dergoogler.mmrl.model.online.VersionItem
+ import com.dergoogler.mmrl.platform.PlatformManager
+ import com.dergoogler.mmrl.platform.content.LocalModule.Companion.hasAction
+@@ -30,6 +35,7 @@ import com.dergoogler.mmrl.platform.content.ModuleCompatibility
  import com.dergoogler.mmrl.platform.model.ModId
  import com.dergoogler.mmrl.platform.stub.IModuleOpsCallback
  import com.dergoogler.mmrl.repository.LocalRepository
@@ -4041,13 +4211,30 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab
  import com.dergoogler.mmrl.repository.ModulesRepository
  import com.dergoogler.mmrl.service.DownloadService
  import com.dergoogler.mmrl.utils.Utils
-@@ -110,26 +111,24 @@ class ModulesViewModel
+@@ -46,7 +52,6 @@ import kotlinx.coroutines.flow.onEach
+ import kotlinx.coroutines.flow.stateIn
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.runBlocking
+ import timber.log.Timber
+ import java.io.File
+ import javax.inject.Inject
+@@ -83,8 +88,6 @@ class ModulesViewModel
+                     }
+                 }
+ 
+-        fun getBlacklist(id: String?) = runBlocking { getBlacklistById(id) }
+-
+         private val modulesMenu
+             get() =
+                 userPreferencesRepository.data
+@@ -110,26 +113,89 @@ class ModulesViewModel
              isLoadingFlow.update { false }
          }
  
 -        private val versionItemCache = mutableStateMapOf<ModId, VersionItem?>()
  
-         private val opsTasks = mutableStateListOf<ModId>()
+-        private val opsTasks = mutableStateListOf<ModId>()
 -        private val opsCallback =
 -            object : IModuleOpsCallback.Stub() {
 -                override fun onSuccess(id: ModId) {
@@ -4055,14 +4242,78 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab
 -                        modulesRepository.getLocal(id)
 -                        opsTasks.remove(id)
 -                    }
--                }
--
++        private val browserDevice = PlatformManager.isAliveFlow.map { alive ->
++            withContext(Dispatchers.IO) {
++                BrowserDevice(Build.VERSION.SDK_INT, Build.MODEL, Build.SUPPORTED_ABIS.toList(),
++                    PlatformManager.platform, if (alive) runCatching { PlatformManager.get(0) { moduleManager.versionCode } }.getOrNull() else null, alive && PlatformManager.isAlive)
++            }
++        }
++
++        private val browserInputs = combine(
++            localRepository.getLocalAllAsFlow(), localRepository.browserCatalogAsFlow(),
++            modulesRepository.directUpdates, policyStore.policies, localRepository.getUpdatableTagsAsFlow(),
++        ) { locals, repos, direct, policies, tags ->
++            BrowserInputs(locals, repos, direct, policies, tags.filterNot { it.updatable }.map {
++                com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)
++            }.toSet())
++        }
++        private data class BrowserInputs(
++            val locals: List<LocalModule>, val repos: List<BrowserRepository>,
++            val direct: Map<Pair<String, String>, VersionItem>,
++            val policies: Map<String, com.dergoogler.mmrl.model.local.ModuleVersionPolicy>,
++            val ignored: Set<String>,
++        )
++
++        val browserRows = combine(browserInputs, browserDevice, localRepository.getAllBlacklistEntriesAsFlow(),
++            userPreferencesRepository.data) { inputs, device, blacklist, prefs ->
++            withContext(Dispatchers.Default) {
++                UnifiedBrowser.build(inputs.locals, inputs.repos, inputs.direct, inputs.policies, inputs.ignored,
++                    Blacklist.blockedIds(prefs.blacklistAlerts, blacklist),
++                    policyStore.policyError != null, device)
++            }
++        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
++
++        private val refreshingSources = mutableStateListOf<String>()
++        fun isRefreshingSource(url: String) = url in refreshingSources
++        fun refreshSource(url: String) {
++            if (url in refreshingSources) return
++            refreshingSources.add(url)
++            viewModelScope.launch {
++                try {
++                    val repo = localRepository.getRepoAll().singleOrNull { it.url == url }
++                    check(repo != null && repo.enable) { "Repository is no longer enabled" }
++                    modulesRepository.getRepo(repo).getOrThrow()
++                    Toast.makeText(context, "Repository refreshed", Toast.LENGTH_SHORT).show()
++                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
++                catch (error: Exception) {
++                    Timber.w("Source refresh failed: %s", error.javaClass.simpleName)
++                    Toast.makeText(context, "Refresh failed or partial; cached catalog retained", Toast.LENGTH_LONG).show()
++                } finally { refreshingSources.remove(url) }
++            }
++        }
++
++        fun openVariant(variant: BrowserVariant, onOpen: (com.dergoogler.mmrl.database.entity.Repo, com.dergoogler.mmrl.model.online.OnlineModule) -> Unit) {
++            viewModelScope.launch {
++                try {
++                val repo = localRepository.getRepoAll().singleOrNull { it.url == variant.repository.repo.url }
++                val current = localRepository.getOnlineAllByIdAndUrl(variant.module.id, variant.repository.repo.url).singleOrNull()
++                if (repo == null || !repo.enable || !repo.isCompatible || current == null) {
++                    Toast.makeText(context, "Source changed; refresh the browser", Toast.LENGTH_LONG).show()
++                    return@launch
+                 }
++                onOpen(repo, current)
++                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
++                catch (error: Exception) { Toast.makeText(context, "Cannot open source; refresh the browser", Toast.LENGTH_LONG).show() }
++            }
++        }
+ 
 -                override fun onFailure(
 -                    id: ModId,
 -                    msg: String?,
 -                ) {
 -                    opsTasks.remove(id)
 -                    Timber.w("$id: $msg")
++        private val opsTasks = mutableStateListOf<ModId>()
 +        private fun mutateModule(module: LocalModule, target: State, useShell: Boolean) {
 +            if (opsTasks.contains(module.id)) return
 +            opsTasks.add(module.id)
@@ -4082,7 +4333,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab
  
          init {
              Timber.d("ModulesViewModel init")
-@@ -161,7 +160,6 @@ class ModulesViewModel
+@@ -161,7 +227,6 @@ class ModulesViewModel
                  localRepository.getLocalAllAsFlow(),
                  modulesMenu,
              ) { list, menu ->
@@ -4090,7 +4341,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab
  
                  cacheFlow.value =
                      list
-@@ -264,9 +262,13 @@ class ModulesViewModel
+@@ -264,9 +329,13 @@ class ModulesViewModel
  
          fun getLocalAll() =
              viewModelScope.launch {
@@ -4106,7 +4357,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab
              }
  
          fun setModulesMenu(value: ModulesMenu) {
-@@ -283,14 +285,10 @@ class ModulesViewModel
+@@ -283,14 +352,10 @@ class ModulesViewModel
                  ModuleOps(
                      isOpsRunning = opsTasks.contains(module.id),
                      toggle = {
@@ -4123,7 +4374,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab
                      },
                  )
  
-@@ -298,14 +296,10 @@ class ModulesViewModel
+@@ -298,14 +363,10 @@ class ModulesViewModel
                  ModuleOps(
                      isOpsRunning = opsTasks.contains(module.id),
                      toggle = {
@@ -4140,7 +4391,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab
                      },
                  )
  
-@@ -314,9 +308,7 @@ class ModulesViewModel
+@@ -314,9 +375,7 @@ class ModulesViewModel
                      isOpsRunning = opsTasks.contains(module.id),
                      toggle = {},
                      change = {
@@ -4151,7 +4402,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab
                      },
                  )
  
-@@ -330,96 +322,76 @@ class ModulesViewModel
+@@ -330,96 +389,100 @@ class ModulesViewModel
  
          @Composable
          fun getVersionItem(module: LocalModule): VersionItem? {
@@ -4234,7 +4485,57 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab
 -                        filename = filename,
 -                        title = module.name,
 -                        desc = item.versionDisplay,
+-                    )
+-
+-                val listener =
+-                    object : DownloadService.IDownloadListener {
+-                        override fun getProgress(value: Float) {}
+-
+-                        override fun onFileExists() {
+-                            Toast
+-                                .makeText(
+-                                    context,
+-                                    context.getString(R.string.file_already_exists),
+-                                    Toast.LENGTH_SHORT,
+-                                ).show()
 +                try {
++                    val current = localRepository.getLocalAllAsFlow().first().filter {
++                        com.dergoogler.mmrl.model.ModuleIdentity.matches(it.id.id, module.id.id)
++                    }.singleOrNull()
++                    check(current != null && current.id == module.id && current.versionCode == module.versionCode &&
++                        current.state in listOf(State.ENABLE, State.DISABLE)) { "Installed module changed; refresh first" }
++                    check(policyStore.permits(module.id.id, item.versionCode) && localRepository.hasUpdatableTag(module.id.id)) { "Version policy no longer permits this update" }
++                    check(item.versionCode > current.versionCode) { "Update is no longer newer" }
++                    val blacklist = localRepository.getAllBlacklistEntriesAsFlow().first()
++                    check(!Blacklist.blocksModule(userPreferencesRepository.data.first().blacklistAlerts, blacklist, module.id.id)) { "Module is blacklisted" }
++                    if (item.repoUrl.isNotBlank()) {
++                        val source = localRepository.getRepoAll().singleOrNull { it.url == item.repoUrl }
++                        check(source != null && source.enable && source.isCompatible) { "Update source is unavailable" }
++                        val matches = localRepository.getOnlineAllByUrl(item.repoUrl).filter {
++                            com.dergoogler.mmrl.model.ModuleIdentity.matches(it.id, module.id.id)
+                         }
+-
+-                        override fun onSuccess() {
+-                            onSuccess(File(downloadPath).resolve(filename))
+-                        }
+-
+-                        override fun onFailure(e: Throwable) {
+-                            Timber.d(e)
++                        val device = withContext(Dispatchers.IO) {
++                            BrowserDevice(Build.VERSION.SDK_INT, Build.MODEL, Build.SUPPORTED_ABIS.toList(),
++                                PlatformManager.platform, if (PlatformManager.isAlive) PlatformManager.get(0) { moduleManager.versionCode } else null,
++                                PlatformManager.isAlive)
+                         }
++                        check(matches.singleOrNull()?.let { it.versions.contains(item) && UnifiedBrowser.compatible(it, device) } == true) { "Update source changed or is incompatible" }
++                    } else {
++                        check(modulesRepository.directUpdates.value[com.dergoogler.mmrl.model.ModuleIdentity.canonical(module.id.id) to current.updateJson] == item) { "Direct update metadata changed" }
+                     }
+-
+-                DownloadService.start(
+-                    context = context,
+-                    task = task,
+-                    listener = listener,
+-                )
 +                    DownloadService.ensurePermission(context)
 +                    val uri = DownloadService.download(
 +                        context,
@@ -4250,35 +4551,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..c631e20d655f467ca3c3732008a009ab
 +                            desc = item.versionDisplay,
 +                        ),
 +                        userPreferencesRepository.data.first().downloadPath,
-                     )
--
--                val listener =
--                    object : DownloadService.IDownloadListener {
--                        override fun getProgress(value: Float) {}
--
--                        override fun onFileExists() {
--                            Toast
--                                .makeText(
--                                    context,
--                                    context.getString(R.string.file_already_exists),
--                                    Toast.LENGTH_SHORT,
--                                ).show()
--                        }
--
--                        override fun onSuccess() {
--                            onSuccess(File(downloadPath).resolve(filename))
--                        }
--
--                        override fun onFailure(e: Throwable) {
--                            Timber.d(e)
--                        }
--                    }
--
--                DownloadService.start(
--                    context = context,
--                    task = task,
--                    listener = listener,
--                )
++                    )
 +                    onSuccess(uri)
 +                } catch (cancelled: kotlinx.coroutines.CancellationException) {
 +                    throw cancelled

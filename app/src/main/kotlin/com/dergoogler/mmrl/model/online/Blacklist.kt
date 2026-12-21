@@ -6,6 +6,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import com.dergoogler.mmrl.ext.isNotNullOrBlank
+import com.dergoogler.mmrl.model.ModuleIdentity
 import com.dergoogler.mmrl.ui.providable.LocalUserPreferences
 import com.squareup.moshi.JsonClass
 import kotlinx.serialization.Serializable
@@ -48,12 +49,23 @@ data class Blacklist(
         @Composable
         fun isBlacklisted(blacklist: Blacklist?): State<Boolean> {
             val alerts = LocalUserPreferences.current.blacklistAlerts
-            return remember {
+            return remember(alerts, blacklist) {
                 derivedStateOf {
                     isBlacklisted(alerts, blacklist)
                 }
             }
         }
+
+        /** The browser and execution gates share the same canonical module identity. */
+        fun blockedIds(enabled: Boolean, entries: Iterable<Blacklist>): Set<String> =
+            entries.asSequence()
+                .filter { isBlacklisted(enabled, it) }
+                .map { ModuleIdentity.canonical(it.id) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+
+        fun blocksModule(enabled: Boolean, entries: Iterable<Blacklist>, moduleId: String): Boolean =
+            ModuleIdentity.canonical(moduleId) in blockedIds(enabled, entries)
 
         @OptIn(ExperimentalContracts::class)
         fun isBlacklisted(

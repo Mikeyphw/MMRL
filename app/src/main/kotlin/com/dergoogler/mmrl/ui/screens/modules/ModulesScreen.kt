@@ -69,10 +69,8 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
         val userPrefs = LocalUserPreferences.current
         val context = LocalContext.current
 
-        val list by viewModel.local.collectAsStateWithLifecycle()
         val query by viewModel.query.collectAsStateWithLifecycle()
         val state by viewModel.screenState.collectAsStateWithLifecycle()
-        val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
 
         var snapshotsOpen by remember { mutableStateOf(false) }
         if (snapshotsOpen) ModuleSnapshotsDialog(viewModel) { snapshotsOpen = false }
@@ -92,7 +90,7 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
 
         val download: (LocalModule, VersionItem, Boolean) -> Unit = { module, item, install ->
             viewModel.downloader(context, module, item) {
-                if (install) {
+                if (install && viewModel.isProviderAlive) {
                     InstallActivity.start(
                         context = context,
                         uri = it,
@@ -140,17 +138,6 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
             },
             contentWindowInsets = WindowInsets.none,
         ) { innerPadding ->
-            if (isLoading) {
-                Loading()
-            }
-
-            if (list.isEmpty() && !isLoading) {
-                PageIndicator(
-                    icon = R.drawable.keyframes,
-                    text = if (viewModel.isSearch) R.string.search_empty else R.string.modules_empty,
-                )
-            }
-
             PullToRefreshBox(
                 state = pullToRefreshState,
                 isRefreshing = state.isRefreshing,
@@ -170,14 +157,7 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
                     )
                 },
             ) {
-                this@Scaffold.ModulesList(
-                    innerPadding = innerPadding,
-                    list = list,
-                    state = viewModel.listState,
-                    viewModel = viewModel,
-                    onDownload = download,
-                    isProviderAlive = viewModel.isProviderAlive,
-                )
+                UnifiedBrowserPanel(innerPadding, query, viewModel, download)
             }
         }
     }

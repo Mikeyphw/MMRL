@@ -44,7 +44,7 @@ class ModulesRepository
         private val refreshGeneration = MutableStateFlow(0)
         fun refreshUpdateCandidates() { refreshGeneration.value++ }
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-        private val directUpdates by lazy {
+        val directUpdates by lazy {
             combine(localRepository.getLocalAllAsFlow(), refreshGeneration) { modules, _ -> modules }
                 .mapLatest { modules ->
                     val result = mutableMapOf<Pair<String, String>, VersionItem>()

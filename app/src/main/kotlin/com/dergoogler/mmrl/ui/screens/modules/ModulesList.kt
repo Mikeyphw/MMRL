@@ -89,7 +89,7 @@ fun ScaffoldScope.ModulesList(
                 CompositionLocalProvider(
                     LocalModule provides module,
                 ) {
-                    ModuleItem(
+                    InstalledModuleCard(
                         viewModel = viewModel,
                         onDownload = onDownload,
                         isProviderAlive = isProviderAlive,
@@ -112,25 +112,21 @@ fun ScaffoldScope.ModulesList(
 }
 
 @Composable
-private fun ModuleItem(
+internal fun InstalledModuleCard(
     onDownload: (LocalModule, VersionItem, Boolean) -> Unit,
     viewModel: ModulesViewModel,
     isProviderAlive: Boolean,
+    selectedUpdate: VersionItem? = null,
+    useUnifiedSelection: Boolean = false,
 ) {
     val context = LocalContext.current
     val module = LocalModule.current
     val userPreferences = LocalUserPreferences.current
 
-    val ops = remember(userPreferences.useShellForModuleStateChange, module.state) {
-        viewModel.createModuleOps(
-            userPreferences.useShellForModuleStateChange,
-            module,
-        )
-    }
+    val ops = viewModel.createModuleOps(userPreferences.useShellForModuleStateChange, module)
 
-    val blacklist = remember(module.id) {
-        viewModel.getBlacklist(module.id.toString())
-    }
+    val blacklist by remember(viewModel) { viewModel.localRepository.getAllBlacklistEntriesAsFlow() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
 
     val isModuleSwitchChecked = remember(module.state) {
         module.state == State.ENABLE
@@ -151,7 +147,7 @@ private fun ModuleItem(
         isProviderAlive && module.state != State.REMOVE && module.state != State.DISABLE
     }
 
-    val isBlacklisted by Blacklist.isBlacklisted(blacklist)
+    val isBlacklisted = Blacklist.blocksModule(userPreferences.blacklistAlerts, blacklist, module.id.id)
 
     val policies by viewModel.policyStore.policies.collectAsStateWithLifecycle()
     val tags by viewModel.localRepository.getUpdatableTagsAsFlow().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -160,7 +156,8 @@ private fun ModuleItem(
     var editingPolicy by remember { mutableStateOf(false) }
     if (editingPolicy) VersionPolicyDialog(module.id.id, module.name, module, policy, viewModel.policyStore.policyError,
         onDismiss = { editingPolicy = false }, onSave = { viewModel.setVersionPolicy(it) })
-    val item = viewModel.getVersionItem(module)
+    val defaultItem = viewModel.getVersionItem(module)
+    val item = if (useUnifiedSelection) selectedUpdate else defaultItem
     val progress = viewModel.getProgress(item, module.id.id)
 
     var open by remember { mutableStateOf(false) }

@@ -1,5 +1,5 @@
 {
-  "patch_only_tree": "8a605ac160720c0d00460e865f89f1b61132f558",
+  "patch_only_tree": "c96e05846b6628483d08015d03352463cb7cbbf9",
   "patches": [
     {
       "bytes": 11893,
@@ -35,7 +35,7 @@
       "sha256": "8d95d45a93d9a695cba0f0db1a8a2ac93f2ca3bfbd239e38d01b27bd9afb41e4"
     },
     {
-      "bytes": 218302,
+      "bytes": 232625,
       "file": "patches/03-source-integration.patch",
       "id": "03-source-integration",
       "paths": [
@@ -48,6 +48,7 @@
         "app/src/main/kotlin/com/dergoogler/mmrl/database/dao/VersionDao.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/database/entity/Version.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/json/UpdateJson.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/model/online/Blacklist.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/online/OnlineModule.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/online/VersionItem.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/state/OnlineState.kt",
@@ -99,15 +100,15 @@
         "platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/MagiskModuleManager.kt",
         "ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt"
       ],
-      "post_tree": "8a605ac160720c0d00460e865f89f1b61132f558",
+      "post_tree": "c96e05846b6628483d08015d03352463cb7cbbf9",
       "pre_tree": "9472e36806fd91607d6920927caac70737829fc0",
       "requires": [
         "02-hosted-controls"
       ],
-      "sha256": "6976514ede639fc9fa6eafad69928275dd3005a55f77308c09b85c063545abaf"
+      "sha256": "718085df866f378e3ba08f56b2b765d170bfb6e4d256fc61943ac1516f9504aa"
     }
   ],
-  "projection_tree": "d2702547347a791a82ce3603a72f55af7d06bd43",
+  "projection_tree": "e7b2bf05236af38354190105fcc79d0727053a48",
   "retained": [
     {
       "mode": "100644",
@@ -123,9 +124,9 @@
     },
     {
       "mode": "100644",
-      "oid": "65963bce6ead52a016a29599c68260f31ef1e591",
+      "oid": "03db27396f2464835e7b55f805ebf2f913241785",
       "path": "app/src/androidTest/kotlin/com/dergoogler/mmrl/repository/CatalogPersistenceTest.kt",
-      "sha256": "fa7e13990914a0405c751b7a3cc3024e0d8719a4c81e020e8d8ce41193ef6f70"
+      "sha256": "b44076d3253e120f5edb27b47f9138d38a038e611f904c7958b344dff4c1f7ad"
     },
     {
       "mode": "100644",
@@ -174,6 +175,12 @@
       "oid": "412ebd64fcb576b529f60bc4d5f69049daece76b",
       "path": "app/src/main/kotlin/com/dergoogler/mmrl/model/local/ModuleVersionPolicy.kt",
       "sha256": "dda9d849476a26fc5c4667183a9af0823c5db81564e8f30a6d5f6af994a89c49"
+    },
+    {
+      "mode": "100644",
+      "oid": "c6f80bb7df8f3ce6532f33be516e32f37ed2626d",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/model/unified/UnifiedBrowser.kt",
+      "sha256": "8a7494bbbba3e4d987191f7f21d6a6b83a54120cd135397296240ac206b46e7a"
     },
     {
       "mode": "100644",
@@ -285,6 +292,12 @@
     },
     {
       "mode": "100644",
+      "oid": "800b555e8963aed9f39f3a5a369e56781fc455b7",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/UnifiedBrowserPanel.kt",
+      "sha256": "9a316236bd1eed0fd66074fd08da7dc24fd4a68152d6867773895e9528732a72"
+    },
+    {
+      "mode": "100644",
       "oid": "7f87be5bb3ad31096b8001c79b5312edb71394b1",
       "path": "app/src/test/kotlin/com/dergoogler/mmrl/github/GitHubArtifactArchivePolicyTest.kt",
       "sha256": "3cf5547a88a63e7b856613aa38aefd00bc783ce8a4dfa91e4558559999df387a"
@@ -324,6 +337,12 @@
       "oid": "e8d98216b743af7d1910800ebf7ffa501cbbc74f",
       "path": "app/src/test/kotlin/com/dergoogler/mmrl/model/local/VersionPolicyIntegrationTest.kt",
       "sha256": "02110532ee2ef875f2b3fcc93a42a4afebf7ed5b57e6276ec93eb751f39e5527"
+    },
+    {
+      "mode": "100644",
+      "oid": "9c6ac9e86f14ee952fd5bef656be57161d61e182",
+      "path": "app/src/test/kotlin/com/dergoogler/mmrl/model/unified/UnifiedBrowserTest.kt",
+      "sha256": "b889e11f7035efc2bd71fd17076fe3286e8fd543e01225035aac7972beb390f2"
     },
     {
       "mode": "100644",
@@ -399,9 +418,15 @@
     },
     {
       "mode": "100644",
-      "oid": "7a64594b8a686c0ea656800cab4c58bde9362d9e",
+      "oid": "a6b1477b11b815b7ff7617fbc2fea397e3d63579",
+      "path": "docs/reconstruction/B05-audit.md",
+      "sha256": "6824aaeaf8071b44304e46b9782a245fc7cdd5cf275c994a24280ff938055ffe"
+    },
+    {
+      "mode": "100644",
+      "oid": "f8b55774c9885e42ff5aec6da39251b09eb75558",
       "path": "docs/reconstruction/ROADMAP.md",
-      "sha256": "80fa40aa20b15d9ccc1c4dd984519506fa6fe2d892d3d559398a5cbcff5dd363"
+      "sha256": "3317ecdcf31da692e5c802cc441639f15013eb4ff6d08e67372d80edd379a6fa"
     },
     {
       "mode": "100644",
