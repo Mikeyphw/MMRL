@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "upstream": {
+    "repository": "MMRLApp/MMRL",
+    "ref": "master",
+    "commit": "6c2b778867f7f66ee2d208ee82887aa2cf9bb0bb",
+    "tree": "a36d317c3f614cc0fa49d94b66ac3dd17756346a"
+  },
+  "target": {
+    "repository": "Mikeyphw/MMRL",
+    "repository_id": 1505100858,
+    "base_branch": "master"
+  },
+  "donor": {
+    "repository": "Mikeyphw/MMRL-Legacy",
+    "repository_id": 1463338730,
+    "commit": "000f55c102e2a46967521ba6d99995a78082a1f3",
+    "tree": "7e09d7874d4dd761e3d481ef2dfb19ab4638baaa"
+  }
+}

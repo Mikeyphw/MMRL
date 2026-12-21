@@ -1,0 +1,47 @@
+name: MMRL CI
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify locked source and patch reversal
+        run: python3 -B scripts/mmrl_reconstruct.py --verify-reversal
+      - name: Reconstruction regression tests
+        run: python3 -B -m unittest discover -s tests -v
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          validate-wrappers: true
+      - name: Android SDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+      - name: Android debug build and JVM tests
+        run: ./gradlew --no-daemon :app:assembleOfficialDebug :app:testOfficialDebugUnitTest :app:assembleOfficialDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mmrl-official-debug
+          path: app/build/outputs/apk/official/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mmrl-official-debug-instrumentation
+          path: app/build/outputs/apk/androidTest/official/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mmrl-jvm-test-reports
+          path: app/build/test-results/testOfficialDebugUnitTest/
+          if-no-files-found: warn

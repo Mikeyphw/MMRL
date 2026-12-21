@@ -50,11 +50,10 @@ import com.dergoogler.mmrl.ext.none
 import com.dergoogler.mmrl.ext.nullable
 import com.dergoogler.mmrl.ext.takeTrue
 import com.dergoogler.mmrl.model.online.Changelog
-import com.dergoogler.mmrl.network.runRequest
+import com.dergoogler.mmrl.network.ForkReleaseSource
 import com.dergoogler.mmrl.platform.PlatformManager
 import com.dergoogler.mmrl.platform.file.SuFile.Companion.toFormattedFileSize
 import com.dergoogler.mmrl.platform.ksu.KsuNative
-import com.dergoogler.mmrl.stub.IMMRLApiManager
 import com.dergoogler.mmrl.ui.component.Alert
 import com.dergoogler.mmrl.ui.component.LocalScreenProvider
 import com.dergoogler.mmrl.ui.component.SELinuxStatus
@@ -85,8 +84,6 @@ import com.ramcosta.composedestinations.annotation.RootGraph
 import com.ramcosta.composedestinations.generated.destinations.AboutScreenDestination
 import com.ramcosta.composedestinations.generated.destinations.ThankYouScreenDestination
 import dev.chrisbanes.haze.hazeSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 val listItemContentPaddingValues: PaddingValues = PaddingValues(vertical = 8.dp, horizontal = 25.dp)
@@ -155,12 +152,7 @@ fun HomeScreen() =
                     if (userPreferences.checkAppUpdates) {
                         var changelog by remember { mutableStateOf<List<Changelog>?>(null) }
                         LaunchedEffect(Unit) {
-                            runRequest {
-                                withContext(Dispatchers.IO) {
-                                    val api = IMMRLApiManager.build()
-                                    return@withContext api.changelog.execute()
-                                }
-                            }.onSuccess { list ->
+                            ForkReleaseSource.load().onSuccess { list ->
                                 changelog = list
                             }.onFailure {
                                 Timber.e(it, "unable to get changelog")
@@ -168,7 +160,7 @@ fun HomeScreen() =
                         }
 
                         changelog?.let {
-                            val latest = it.first()
+                            val latest = it.firstOrNull { release -> !release.preRelease || userPreferences.checkAppUpdatesPreReleases } ?: return@let
 
                             var changelogSheet by remember { mutableStateOf(false) }
                             if (changelogSheet) {

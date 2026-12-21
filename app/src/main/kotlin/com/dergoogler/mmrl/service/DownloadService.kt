@@ -16,7 +16,7 @@ import com.dergoogler.mmrl.R
 import com.dergoogler.mmrl.app.Const
 import com.dergoogler.mmrl.app.utils.NotificationUtils
 import com.dergoogler.mmrl.compat.MediaStoreCompat.createDownloadUri
-import com.dergoogler.mmrl.compat.NetworkCompat
+import com.dergoogler.mmrl.network.NetworkUtils
 import com.dergoogler.mmrl.compat.PermissionCompat
 import com.dergoogler.mmrl.datastore.UserPreferencesRepository
 import com.dergoogler.mmrl.ext.parcelable
@@ -137,8 +137,8 @@ class DownloadService : LifecycleService() {
                 }
 
             tasks.add(item)
-            NetworkCompat
-                .download(
+            NetworkUtils
+                .downloader(
                     url = item.url,
                     output = output,
                     onProgress = listener::getProgress,
@@ -162,7 +162,7 @@ class DownloadService : LifecycleService() {
                 .setSilent(true)
                 .setOngoing(true)
                 .setGroup(GROUP_KEY)
-                .setProgress(100, (progress * 100).toInt(), false)
+                .setProgress(100, (progress.coerceIn(0f, 1f) * 100).toInt(), progress < 0f)
                 .build()
 
         notify(item.key, notification)

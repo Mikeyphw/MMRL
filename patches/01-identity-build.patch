@@ -1,0 +1,248 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 2ae18e4ef1d146184e7adc6e1dab0d746b2dfe7c..4659c996ce8913ff7de99ea46bac2809d47e782c 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -12,17 +12,20 @@ plugins {
+     alias(libs.plugins.kotlin.serialization)
+ }
+ 
+-val baseAppName = "MMRL"
+-val mmrlBaseApplicationId = "com.dergoogler.mmrl"
++val baseAppName = "MMRL Fork"
++val mmrlSourceNamespace = "com.dergoogler.mmrl"
++val mmrlForkApplicationId = "com.mikeyphw.mmrl"
++val mmrlWebUiPermissionId = "com.dergoogler.mmrl"
+ 
+ val appVersion = commitCount + 31320
+ 
+ android {
+     compileSdk = COMPILE_SDK
+-    namespace = mmrlBaseApplicationId
++    namespace = mmrlSourceNamespace
+ 
+     defaultConfig {
+-        applicationId = namespace
++        applicationId = mmrlForkApplicationId
++        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         versionName = "v$appVersion"
+         versionCode = appVersion
+ 
+@@ -58,7 +61,7 @@ android {
+             enableV3Signing = false
+         }
+     } else {
+-        signingConfigs.getByName("debug")
++        null
+     }
+ 
+     flavorDimensions += "distribution"
+@@ -66,7 +69,7 @@ android {
+     productFlavors {
+         create("official") {
+             dimension = "distribution"
+-            applicationId = mmrlBaseApplicationId
++            applicationId = mmrlForkApplicationId
+             resValue("string", "app_name", baseAppName)
+             buildConfigField("Boolean", "IS_SPOOFED_BUILD", "false")
+         }
+@@ -96,7 +99,7 @@ android {
+             renderscriptOptimLevel = 3
+             multiDexEnabled = true
+ 
+-            manifestPlaceholders["webuiPermissionId"] = mmrlBaseApplicationId
++            manifestPlaceholders["webuiPermissionId"] = mmrlWebUiPermissionId
+         }
+ 
+         create("playstore") {
+@@ -118,18 +121,18 @@ android {
+             isMinifyEnabled = false
+             multiDexEnabled = true
+ 
+-            manifestPlaceholders["webuiPermissionId"] = "$mmrlBaseApplicationId.debug"
++            manifestPlaceholders["webuiPermissionId"] = "$mmrlWebUiPermissionId.debug"
+         }
+ 
+         all {
+-            signingConfig = releaseSigning
++            if (name != "debug") signingConfig = releaseSigning
+ 
+             buildConfigField("String", "COMPILE_SDK", "\"$COMPILE_SDK\"")
+             buildConfigField("String", "BUILD_TOOLS_VERSION", "\"${BUILD_TOOLS_VERSION}\"")
+             buildConfigField("String", "MIN_SDK", "\"$MIN_SDK\"")
+             buildConfigField("String", "LATEST_COMMIT_ID", "\"${commitId}\"")
+ 
+-            manifestPlaceholders["__packageName__"] = mmrlBaseApplicationId
++            manifestPlaceholders["__packageName__"] = mmrlSourceNamespace
+         }
+     }
+ 
+@@ -177,7 +180,7 @@ androidComponents {
+         variant.outputs.filterIsInstance<VariantOutputImpl>().forEach { output ->
+             output.outputFileName.set(
+                 output.versionName.map { vName ->
+-                    "MMRL-${vName}-${variant.buildType ?: variant.name}.apk"
++                    "MMRL-Fork-${vName}-${variant.buildType ?: variant.name}.apk"
+                 }
+             )
+         }
+@@ -188,6 +191,11 @@ androidComponents {
+ }
+ 
+ dependencies {
++    testImplementation(libs.junit)
++    testImplementation(libs.square.mockwebserver)
++    androidTestImplementation(libs.junit)
++    androidTestImplementation(libs.androidx.test.core)
++    androidTestImplementation(libs.androidx.test.runner)
+     implementation(libs.androidx.lifecycle.process)
+     implementation(libs.androidx.swiperefreshlayout)
+     compileOnly(projects.hiddenApi)
+@@ -271,8 +279,8 @@ dependencies {
+     implementation(libs.square.moshi)
+     ksp(libs.square.moshi.kotlin)
+ 
+-    implementation(libs.mmrlx.terminal)
+-    implementation(libs.mmrlx.webui.core)
++    implementation(project(":terminal-compat"))
++    implementation(project(":webui-core-compat"))
+ 
+     implementation("dev.chrisbanes.haze:haze:1.6.10")
+     implementation("dev.chrisbanes.haze:haze-materials:1.6.10")
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index b866338271cfa8edce292e0358d0343d236b9e3f..3a355d7e36e8417e4a8c4ba14b93420384ccbbb1 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -26,12 +26,12 @@
+         android:maxSdkVersion="29" />
+ 
+     <permission
+-        android:name="${__packageName__}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
++        android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+         android:protectionLevel="signature"
+         tools:node="remove" />
+ 
+     <uses-permission
+-        android:name="${__packageName__}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
++        android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+         tools:node="remove" />
+ 
+     <queries>
+@@ -75,16 +75,12 @@
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+ 
+-            <intent-filter android:autoVerify="true">
++            <intent-filter>
+                 <action android:name="android.intent.action.VIEW" />
+ 
+                 <category android:name="android.intent.category.DEFAULT" />
+                 <category android:name="android.intent.category.BROWSABLE" />
+ 
+-                <data android:scheme="http" />
+-                <data android:host="mmrl.dev" />
+-                <data android:pathPrefix="/repository" />
+-
+                 <data android:scheme="https" />
+                 <data android:host="mmrl.dev" />
+                 <data android:pathPrefix="/repository" />
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/app/Const.kt b/app/src/main/kotlin/com/dergoogler/mmrl/app/Const.kt
+index 508b13a4a0da180dd778ef0cd26bbd735832c35c..8fcb21758cf230a8185edc66eeb307edef63ac5f 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/app/Const.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/app/Const.kt
+@@ -15,13 +15,13 @@ object Const {
+     const val PRIVACY_POLICY_URL = "https://mmrl.dev/legal/privacy"
+     const val TERMS_OF_SERVICE_URL = "https://mmrl.dev/legal/terms"
+     const val GOOGLE_PLAY_DOWNLOAD = "https://play.google.com/store/apps/details?id=com.dergoogler.mmrl"
+-    const val GITHUB_DOWNLOAD = "https://github.com/MMRLApp/MMRL/releases"
++    const val GITHUB_DOWNLOAD = "https://github.com/Mikeyphw/MMRL/releases"
+     const val SANMER_GITHUB_URL = "https://github.com/SanmerDev"
+     const val GOOGLER_GITHUB_URL = "https://github.com/DerGoogler"
+     const val RESOURCES_URL = "https://mmrl.dev"
+     const val TRANSLATE_URL = "https://hosted.weblate.org/projects/mmrl/"
+-    const val GITHUB_URL = "https://github.com/MMRLApp/MMRL"
+-    const val GITHUB_ISSUES_URL = "https://github.com/MMRLApp/MMRL/issues"
++    const val GITHUB_URL = "https://github.com/Mikeyphw/MMRL"
++    const val GITHUB_ISSUES_URL = "https://github.com/Mikeyphw/MMRL/issues"
+     const val TELEGRAM_URL = "https://t.me/MMRLApp"
+     const val SPONSORS_URL = "https://github.com/sponsors/MMRLApp"
+     const val DEMO_REPO_URL = "https://gr.dergoogler.com/gmr/"
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+index 095d5a08775f2af035c35a7824d8aa3e25d1744d..4cf6ce2a6af36c42d55ef8cb02607f7764efb852 100644
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -41,7 +41,6 @@ squareRetrofit = "2.11.0"
+ squareOkhttp = "4.12.0"
+ squareMoshi = "1.15.1"
+ runtimeAndroid = "1.7.6"
+-mmrlx = "1.0.152"
+ webuiXPortable = "c92f5f6c3c"
+ workRuntimeKtx = "2.10.0"
+ lifecycleProcess = "2.8.7"
+@@ -50,6 +49,8 @@ parcelablelist = "2.0.1"
+ zoomableVersion = "2.2.0"
+ kotlinVersion = "2.2.0"
+ junit = "4.13.2"
++androidxTestCore = "1.6.1"
++androidxTestRunner = "1.6.2"
+ junitVersion = "1.2.1"
+ espressoCore = "3.6.1"
+ material = "1.12.0"
+@@ -59,6 +60,9 @@ swiperefreshlayout = "1.1.0"
+ composedestinations = "2.2.0"
+ 
+ [libraries]
++square-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "squareOkhttp" }
++androidx-test-core = { group = "androidx.test", name = "core", version.ref = "androidxTestCore" }
++androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
+ composedestinations-ksp = { module = "io.github.raamcosta.compose-destinations:ksp", version.ref = "composedestinations" }
+ composedestinations-core = { module = "io.github.raamcosta.compose-destinations:core", version.ref = "composedestinations" }
+ apache-commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "apacheCommons" }
+@@ -137,8 +141,6 @@ dev-rikka-rikkax-parcelablelist = { module = "dev.rikka.rikkax.parcelablelist:pa
+ 
+ markwon-core = "io.noties.markwon:core:4.6.2"
+ hiddenApiBypass = "org.lsposed.hiddenapibypass:hiddenapibypass:6.1"
+-mmrlx-terminal = { module = "dev.mmrlx:terminal", version.ref = "mmrlx" }
+-mmrlx-webui-core = { module = "dev.mmrlx:webui.core", version.ref = "mmrlx" }
+ timber = "com.jakewharton.timber:timber:5.0.1"
+ 
+ # Dependencies of the included build-logic
+diff --git a/settings.gradle.kts b/settings.gradle.kts
+index 7910b760cd194cd2fee9f8ab4834e42a959dafab..6de5ae7a7d9793b2aef545b3508b6b101241f1ec 100644
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -1,11 +1,6 @@
+ enableFeaturePreview("STABLE_CONFIGURATION_CACHE")
+ enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
+ 
+-val user: String? = providers.gradleProperty("gpr.user").orNull
+-    ?: System.getenv("ACTOR")
+-val pass: String? = providers.gradleProperty("gpr.key").orNull
+-    ?: System.getenv("GH_TOKEN")
+-
+ dependencyResolutionManagement drm@{
+     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+     repositories {
+@@ -13,16 +8,7 @@ dependencyResolutionManagement drm@{
+         mavenCentral()
+         maven("https://jitpack.io")
+ 
+-        if (user != null && pass != null) {
+-            maven {
+-                name = "GitHubPackages"
+-                url = uri("https://maven.pkg.github.com/MMRLApp/X")
+-                credentials {
+-                    username = user
+-                    password = pass
+-                }
+-            }
+-        }
++
+     }
+ }
+ 
+@@ -44,4 +30,4 @@ include(
+     ":ext",
+     ":datastore"
+ )
+-include(":compat")
++include(":compat", ":terminal-compat", ":webui-core-compat")

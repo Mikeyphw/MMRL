@@ -2,6 +2,7 @@ package com.dergoogler.mmrl.model.json
 
 import com.dergoogler.mmrl.model.online.VersionItem
 import com.dergoogler.mmrl.network.NetworkUtils
+import com.dergoogler.mmrl.network.NetworkPolicy
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.adapter
@@ -15,11 +16,11 @@ data class UpdateJson(
     val changelog: String = "",
 ) {
     fun toItemOrNull(timestamp: Float): VersionItem? {
-        if (!NetworkUtils.isUrl(zipUrl)) return null
+        if (!NetworkPolicy.isHttpsUrl(zipUrl)) return null
 
         val changelog =
             when {
-                !NetworkUtils.isUrl(changelog) -> ""
+                !NetworkPolicy.isHttpsUrl(changelog) -> ""
                 NetworkUtils.isBlobUrl(changelog) -> ""
                 else -> changelog
             }
@@ -37,7 +38,7 @@ data class UpdateJson(
     companion object {
         @OptIn(ExperimentalStdlibApi::class)
         suspend fun loadToVersionItem(url: String): VersionItem? {
-            if (!NetworkUtils.isUrl(url)) return null
+            if (!NetworkPolicy.isHttpsUrl(url)) return null
 
             val result =
                 NetworkUtils.request(url) { body, headers ->
@@ -47,7 +48,7 @@ data class UpdateJson(
                             .build()
                             .adapter<UpdateJson>()
 
-                    adapter.fromJson(body.string()) to headers
+                    adapter.fromJson(NetworkPolicy.readUtf8Bounded(body, NetworkPolicy.MAX_REPOSITORY_JSON_BYTES, "module update metadata")) to headers
                 }
 
             if (result.isSuccess) {

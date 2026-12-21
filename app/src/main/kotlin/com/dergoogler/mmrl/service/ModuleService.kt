@@ -15,7 +15,9 @@ import com.dergoogler.mmrl.app.utils.NotificationUtils
 import com.dergoogler.mmrl.database.entity.local.LocalModuleEntity
 import com.dergoogler.mmrl.database.entity.online.OnlineModuleEntity
 import com.dergoogler.mmrl.model.online.Blacklist
-import com.dergoogler.mmrl.stub.IRepoManager
+import com.dergoogler.mmrl.repository.RepositorySourceLoader
+import com.dergoogler.mmrl.network.NetworkPolicy
+import kotlinx.coroutines.CancellationException
 import com.dergoogler.mmrl.ui.activity.MainActivity
 import dev.dergoogler.mmrl.compat.worker.MMRLLifecycleService
 import kotlinx.coroutines.Dispatchers
@@ -56,13 +58,15 @@ class ModuleService : MMRLLifecycleService() {
 
         setForeground()
 
-        val interval = intent.getLongExtra(INTERVAL_KEY, 60000)
+        val interval = NetworkPolicy.clampRefreshIntervalHours(intent.getLongExtra(INTERVAL_KEY, 6L))
 
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
                     try {
                         checkForUpdatesAndNotify()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (e: Exception) {
                         Timber.e(e, "Update check failed")
                     }
@@ -96,19 +100,20 @@ class ModuleService : MMRLLifecycleService() {
     private suspend fun fetchOnlineModules(): List<OnlineModuleEntity> =
         withContext(Dispatchers.IO) {
             val onlineModules = mutableListOf<OnlineModuleEntity>()
-            database.repoDao().getAll().forEach { repo ->
-                val repoManager = IRepoManager.build(repo.url)
+            database.repoDao().getAll().filter { it.enable }.forEach { repo ->
                 try {
-                    val response = repoManager.modules.execute()
-                    response.body()?.modules?.let { modulesJson ->
+                    val response = RepositorySourceLoader.load(repo.url).getOrThrow()
+                    response.modules.let { modulesJson ->
                         onlineModules.addAll(
                             modulesJson.map { module ->
                                 OnlineModuleEntity(module, repo.url, Blacklist.EMPTY)
                             },
                         )
-                    } ?: Timber.e("No data found for repo: ${repo.url}")
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
-                    Timber.e(e, "Error while fetching repo: ${repo.url}")
+                    Timber.e("Error while fetching repository: %s", e.javaClass.simpleName)
                 }
             }
             onlineModules

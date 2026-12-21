@@ -1,11 +1,12 @@
 package com.dergoogler.mmrl.repository
 
 import com.dergoogler.mmrl.database.entity.Repo
+import com.dergoogler.mmrl.network.NetworkPolicy
 import com.dergoogler.mmrl.network.runRequest
 import com.dergoogler.mmrl.platform.PlatformManager
 import com.dergoogler.mmrl.platform.model.ModId
 import com.dergoogler.mmrl.stub.IMMRLApiManager
-import com.dergoogler.mmrl.stub.IRepoManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -42,20 +43,17 @@ class ModulesRepository
                     getRepo(it)
                 }
 
-        suspend fun getRepo(repo: Repo) =
+        suspend fun getRepo(repo: Repo, allowCreate: Boolean = false) =
             withContext(Dispatchers.IO) {
-                runRequest {
-                    val api = IRepoManager.build(repo.url)
-                    return@runRequest api.modules.execute()
-                }.onSuccess { modulesJson ->
-                    localRepository.insertRepo(repo.copy(modulesJson))
-                    localRepository.deleteOnlineByUrl(repo.url)
-                    localRepository.insertOnline(
-                        list = modulesJson.modules,
-                        repoUrl = repo.url,
-                    )
-                }.onFailure {
-                    Timber.e(it, "getRepo: ${repo.url}")
+                try {
+                    val catalog = RepositorySourceLoader.load(repo.url).getOrThrow()
+                    localRepository.replaceCatalog(repo, catalog, allowCreate)
+                    Result.success(catalog)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Timber.e("getRepo failed: %s (%s)", NetworkPolicy.safeRequestOrigin(repo.url), error.javaClass.simpleName)
+                    Result.failure(error)
                 }
             }
 

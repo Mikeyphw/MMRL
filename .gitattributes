@@ -19,3 +19,7 @@
 *.css linguist-detectable=false
 *.less linguist-detectable=false
 *.sass linguist-detectable=false
+
+# Exact Git patch bytes are binary payloads (including original CRLF and context).
+# Whitespace is checked on the reconstructed product source, not patch syntax.
+patches/*.patch -text -diff
