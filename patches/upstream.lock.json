@@ -1,5 +1,5 @@
 {
-  "patch_only_tree": "3264c45a82c77893235d2035e97180bb6508c920",
+  "patch_only_tree": "c96e05846b6628483d08015d03352463cb7cbbf9",
   "patches": [
     {
       "bytes": 11893,
@@ -35,7 +35,7 @@
       "sha256": "8d95d45a93d9a695cba0f0db1a8a2ac93f2ca3bfbd239e38d01b27bd9afb41e4"
     },
     {
-      "bytes": 229039,
+      "bytes": 232625,
       "file": "patches/03-source-integration.patch",
       "id": "03-source-integration",
       "paths": [
@@ -48,6 +48,7 @@
         "app/src/main/kotlin/com/dergoogler/mmrl/database/dao/VersionDao.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/database/entity/Version.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/json/UpdateJson.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/model/online/Blacklist.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/online/OnlineModule.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/online/VersionItem.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/state/OnlineState.kt",
@@ -99,15 +100,15 @@
         "platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/MagiskModuleManager.kt",
         "ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt"
       ],
-      "post_tree": "3264c45a82c77893235d2035e97180bb6508c920",
+      "post_tree": "c96e05846b6628483d08015d03352463cb7cbbf9",
       "pre_tree": "9472e36806fd91607d6920927caac70737829fc0",
       "requires": [
         "02-hosted-controls"
       ],
-      "sha256": "311b9718f27e9dc2e17a0d0019b5b15f56201f2e90b686bd16d9d18cf2122ba6"
+      "sha256": "718085df866f378e3ba08f56b2b765d170bfb6e4d256fc61943ac1516f9504aa"
     }
   ],
-  "projection_tree": "e470985f657dfe4d90cbfdfccc3eef3f24e08979",
+  "projection_tree": "e7b2bf05236af38354190105fcc79d0727053a48",
   "retained": [
     {
       "mode": "100644",
@@ -339,9 +340,9 @@
     },
     {
       "mode": "100644",
-      "oid": "50541ef118fd956fe960fae845e408beaae731f4",
+      "oid": "9c6ac9e86f14ee952fd5bef656be57161d61e182",
       "path": "app/src/test/kotlin/com/dergoogler/mmrl/model/unified/UnifiedBrowserTest.kt",
-      "sha256": "92e126cf520f609d0c4bb968f8879dba77d96d0edb1de8a47a513fd9413d9ec8"
+      "sha256": "b889e11f7035efc2bd71fd17076fe3286e8fd543e01225035aac7972beb390f2"
     },
     {
       "mode": "100644",
@@ -417,9 +418,9 @@
     },
     {
       "mode": "100644",
-      "oid": "0d160cc1e4c689a668b93d15d2efc32e43422cbf",
+      "oid": "a6b1477b11b815b7ff7617fbc2fea397e3d63579",
       "path": "docs/reconstruction/B05-audit.md",
-      "sha256": "f5e21c130faa2da141c1d1b1a1e219b3eeac8c38d92a142773016b6d12ed97e0"
+      "sha256": "6824aaeaf8071b44304e46b9782a245fc7cdd5cf275c994a24280ff938055ffe"
     },
     {
       "mode": "100644",

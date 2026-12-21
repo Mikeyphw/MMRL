@@ -125,9 +125,8 @@ internal fun InstalledModuleCard(
 
     val ops = viewModel.createModuleOps(userPreferences.useShellForModuleStateChange, module)
 
-    val blacklist = remember(module.id) {
-        viewModel.getBlacklist(module.id.toString())
-    }
+    val blacklist by remember(viewModel) { viewModel.localRepository.getAllBlacklistEntriesAsFlow() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
 
     val isModuleSwitchChecked = remember(module.state) {
         module.state == State.ENABLE
@@ -148,7 +147,7 @@ internal fun InstalledModuleCard(
         isProviderAlive && module.state != State.REMOVE && module.state != State.DISABLE
     }
 
-    val isBlacklisted by Blacklist.isBlacklisted(blacklist)
+    val isBlacklisted = Blacklist.blocksModule(userPreferences.blacklistAlerts, blacklist, module.id.id)
 
     val policies by viewModel.policyStore.policies.collectAsStateWithLifecycle()
     val tags by viewModel.localRepository.getUpdatableTagsAsFlow().collectAsStateWithLifecycle(initialValue = emptyList())

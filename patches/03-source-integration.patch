@@ -293,6 +293,44 @@ index 69d8dfdb99a44c262e4392aab8884d6528fdcb0e..4c06c11e27d0e8dddb07c9a05e717305
                  }
  
              if (result.isSuccess) {
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/model/online/Blacklist.kt b/app/src/main/kotlin/com/dergoogler/mmrl/model/online/Blacklist.kt
+index aafad0436b79ab48eb383906bcb3ee2c3cc846d6..212207321304f0e4373585b29f451d28cbe405bf 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/model/online/Blacklist.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/model/online/Blacklist.kt
+@@ -6,6 +6,7 @@ import androidx.compose.runtime.derivedStateOf
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.remember
+ import com.dergoogler.mmrl.ext.isNotNullOrBlank
++import com.dergoogler.mmrl.model.ModuleIdentity
+ import com.dergoogler.mmrl.ui.providable.LocalUserPreferences
+ import com.squareup.moshi.JsonClass
+ import kotlinx.serialization.Serializable
+@@ -48,13 +49,24 @@ data class Blacklist(
+         @Composable
+         fun isBlacklisted(blacklist: Blacklist?): State<Boolean> {
+             val alerts = LocalUserPreferences.current.blacklistAlerts
+-            return remember {
++            return remember(alerts, blacklist) {
+                 derivedStateOf {
+                     isBlacklisted(alerts, blacklist)
+                 }
+             }
+         }
+ 
++        /** The browser and execution gates share the same canonical module identity. */
++        fun blockedIds(enabled: Boolean, entries: Iterable<Blacklist>): Set<String> =
++            entries.asSequence()
++                .filter { isBlacklisted(enabled, it) }
++                .map { ModuleIdentity.canonical(it.id) }
++                .filter { it.isNotEmpty() }
++                .toSet()
++
++        fun blocksModule(enabled: Boolean, entries: Iterable<Blacklist>, moduleId: String): Boolean =
++            ModuleIdentity.canonical(moduleId) in blockedIds(enabled, entries)
++
+         @OptIn(ExperimentalContracts::class)
+         fun isBlacklisted(
+             enabled: Boolean,
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/model/online/OnlineModule.kt b/app/src/main/kotlin/com/dergoogler/mmrl/model/online/OnlineModule.kt
 index 3b91267a7319604d7443c1e014759f48184290d4..f7d0699dd976b536f3bf95115828d77f8e441840 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/model/online/OnlineModule.kt
@@ -2554,7 +2592,7 @@ index 51251cc814ea34dda5a24d43f76b832d733fe122..8dc8f52f9e0a9912697045cb7d05e0f0
                  else ->
                      HorizontalDivider(
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
-index b7d998cae1dc72c5c985f65394048c5834d73951..8d4e600b5595a81dc37ae72979b9804a12451a87 100644
+index b7d998cae1dc72c5c985f65394048c5834d73951..a14480b4d6f927fad37581e96b96cfe35673eec6 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
 @@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.items
@@ -2575,7 +2613,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..8d4e600b5595a81dc37ae72979b9804a
                          viewModel = viewModel,
                          onDownload = onDownload,
                          isProviderAlive = isProviderAlive,
-@@ -110,21 +112,18 @@ fun ScaffoldScope.ModulesList(
+@@ -110,25 +112,21 @@ fun ScaffoldScope.ModulesList(
  }
  
  @Composable
@@ -2599,11 +2637,20 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..8d4e600b5595a81dc37ae72979b9804a
 -    }
 +    val ops = viewModel.createModuleOps(userPreferences.useShellForModuleStateChange, module)
  
-     val blacklist = remember(module.id) {
-         viewModel.getBlacklist(module.id.toString())
-@@ -151,8 +150,16 @@ private fun ModuleItem(
+-    val blacklist = remember(module.id) {
+-        viewModel.getBlacklist(module.id.toString())
+-    }
++    val blacklist by remember(viewModel) { viewModel.localRepository.getAllBlacklistEntriesAsFlow() }
++        .collectAsStateWithLifecycle(initialValue = emptyList())
  
-     val isBlacklisted by Blacklist.isBlacklisted(blacklist)
+     val isModuleSwitchChecked = remember(module.state) {
+         module.state == State.ENABLE
+@@ -149,10 +147,18 @@ private fun ModuleItem(
+         isProviderAlive && module.state != State.REMOVE && module.state != State.DISABLE
+     }
+ 
+-    val isBlacklisted by Blacklist.isBlacklisted(blacklist)
++    val isBlacklisted = Blacklist.blocksModule(userPreferences.blacklistAlerts, blacklist, module.id.id)
  
 -    val item = viewModel.getVersionItem(module)
 -    val progress = viewModel.getProgress(item)
@@ -2620,7 +2667,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..8d4e600b5595a81dc37ae72979b9804a
  
      var open by remember { mutableStateOf(false) }
  
-@@ -169,6 +176,7 @@ private fun ModuleItem(
+@@ -169,6 +175,7 @@ private fun ModuleItem(
          isProviderAlive = isProviderAlive,
          isBlacklisted = isBlacklisted,
          progress = progress,
@@ -2628,7 +2675,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..8d4e600b5595a81dc37ae72979b9804a
          indeterminate = ops.isOpsRunning,
          alpha =
              when (module.state) {
-@@ -194,6 +202,9 @@ private fun ModuleItem(
+@@ -194,6 +201,9 @@ private fun ModuleItem(
                  else -> {}
              }
          },
@@ -3395,7 +3442,7 @@ index 4cfc2f8841c1cabb19f73309dd0ae2f29956484a..2bb9d5009f1c2ff0bbee4158de1572b9
  
              return progress
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt
-index f71a194d6410ca03793f2f2b446e90698918fa33..0d0076b7d97ee0861be566fafdc271c3bc0df3a5 100644
+index f71a194d6410ca03793f2f2b446e90698918fa33..62c7cf83517c00858d15a0c7b8d211c507b20df2 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt
 @@ -25,6 +25,7 @@ import com.topjohnwu.superuser.CallbackList
@@ -3406,7 +3453,7 @@ index f71a194d6410ca03793f2f2b446e90698918fa33..0d0076b7d97ee0861be566fafdc271c3
  import kotlinx.coroutines.flow.first
  import kotlinx.coroutines.launch
  import kotlinx.coroutines.runBlocking
-@@ -72,172 +73,86 @@ constructor(
+@@ -72,172 +73,87 @@ constructor(
          }
  
      suspend fun installModules(uris: List<Uri>) {
@@ -3483,7 +3530,8 @@ index f71a194d6410ca03793f2f2b446e90698918fa33..0d0076b7d97ee0861be566fafdc271c3
 +                    val info = checkNotNull(PlatformManager.moduleManager.getModuleInfo(file.path)) { "Cannot inspect module ZIP" }
 +                    policyStore.requireAllowed(archiveId, info.versionCode)
 +                    require(info.id.id == archiveId && com.dergoogler.mmrl.model.ModuleIdentity.isSafeId(info.id.id)) { "Invalid module ID" }
-+                    require(!Blacklist.isBlacklisted(preferences.blacklistAlerts, getBlacklistById(info.id.id))) {
++                    require(!Blacklist.blocksModule(preferences.blacklistAlerts,
++                        localRepository.getAllBlacklistEntriesAsFlow().first(), info.id.id)) {
 +                        "Installation blocked by module blacklist"
                      }
 -                    processedModules.add(uri to null)
@@ -3644,7 +3692,7 @@ index f71a194d6410ca03793f2f2b446e90698918fa33..0d0076b7d97ee0861be566fafdc271c3
      private suspend fun install(
          zipPath: String,
          allBulkModulesInBatch: List<BulkModule>,
-@@ -275,56 +190,30 @@ constructor(
+@@ -275,56 +191,34 @@ constructor(
              }*/
  
              val emu = emulatorReady.await()
@@ -3675,6 +3723,10 @@ index f71a194d6410ca03793f2f2b446e90698918fa33..0d0076b7d97ee0861be566fafdc271c3
 -                }
 +            val moduleId = module?.id?.id ?: return@withContext false
 +            policyStore.withPolicyLock {
++                require(!Blacklist.blocksModule(userPreferencesRepository.data.first().blacklistAlerts,
++                    localRepository.getAllBlacklistEntriesAsFlow().first(), moduleId)) {
++                    "Installation blocked by module blacklist"
++                }
 +                policyStore.requireAllowed(moduleId, checkNotNull(module).versionCode)
 +                policyStore.requireAllowed(moduleId, com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy.moduleProperties(zipFile)["versionCode"]?.toIntOrNull())
 +                com.dergoogler.mmrl.operation.ActiveModuleOperations.begin(context, moduleId, "install", checkNotNull(module).versionCode.toString())
@@ -4129,7 +4181,7 @@ index 434401884092ab7ce317d460de7427f8ab060594..6cc3061dd4006a2871877e55b8297ec7
                  )
  
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
-index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bfe852d229 100644
+index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..34e1e5491cd5af69d4d8959c6e8232a12f66a4a7 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
 @@ -1,6 +1,10 @@
@@ -4143,7 +4195,15 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bf
  import android.content.Context
  import android.widget.Toast
  import androidx.compose.foundation.lazy.LazyListState
-@@ -30,6 +34,7 @@ import com.dergoogler.mmrl.platform.content.ModuleCompatibility
+@@ -22,6 +26,7 @@ import com.dergoogler.mmrl.datastore.model.Option
+ import com.dergoogler.mmrl.model.json.UpdateJson
+ import com.dergoogler.mmrl.model.local.LocalModule
+ import com.dergoogler.mmrl.model.local.State
++import com.dergoogler.mmrl.model.online.Blacklist
+ import com.dergoogler.mmrl.model.online.VersionItem
+ import com.dergoogler.mmrl.platform.PlatformManager
+ import com.dergoogler.mmrl.platform.content.LocalModule.Companion.hasAction
+@@ -30,6 +35,7 @@ import com.dergoogler.mmrl.platform.content.ModuleCompatibility
  import com.dergoogler.mmrl.platform.model.ModId
  import com.dergoogler.mmrl.platform.stub.IModuleOpsCallback
  import com.dergoogler.mmrl.repository.LocalRepository
@@ -4151,7 +4211,24 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bf
  import com.dergoogler.mmrl.repository.ModulesRepository
  import com.dergoogler.mmrl.service.DownloadService
  import com.dergoogler.mmrl.utils.Utils
-@@ -110,26 +115,90 @@ class ModulesViewModel
+@@ -46,7 +52,6 @@ import kotlinx.coroutines.flow.onEach
+ import kotlinx.coroutines.flow.stateIn
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.runBlocking
+ import timber.log.Timber
+ import java.io.File
+ import javax.inject.Inject
+@@ -83,8 +88,6 @@ class ModulesViewModel
+                     }
+                 }
+ 
+-        fun getBlacklist(id: String?) = runBlocking { getBlacklistById(id) }
+-
+         private val modulesMenu
+             get() =
+                 userPreferencesRepository.data
+@@ -110,26 +113,89 @@ class ModulesViewModel
              isLoadingFlow.update { false }
          }
  
@@ -4191,8 +4268,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bf
 +            userPreferencesRepository.data) { inputs, device, blacklist, prefs ->
 +            withContext(Dispatchers.Default) {
 +                UnifiedBrowser.build(inputs.locals, inputs.repos, inputs.direct, inputs.policies, inputs.ignored,
-+                    blacklist.filter { com.dergoogler.mmrl.model.online.Blacklist.isBlacklisted(prefs.blacklistAlerts, it) }
-+                        .map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }.toSet(),
++                    Blacklist.blockedIds(prefs.blacklistAlerts, blacklist),
 +                    policyStore.policyError != null, device)
 +            }
 +        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -4257,7 +4333,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bf
  
          init {
              Timber.d("ModulesViewModel init")
-@@ -161,7 +230,6 @@ class ModulesViewModel
+@@ -161,7 +227,6 @@ class ModulesViewModel
                  localRepository.getLocalAllAsFlow(),
                  modulesMenu,
              ) { list, menu ->
@@ -4265,7 +4341,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bf
  
                  cacheFlow.value =
                      list
-@@ -264,9 +332,13 @@ class ModulesViewModel
+@@ -264,9 +329,13 @@ class ModulesViewModel
  
          fun getLocalAll() =
              viewModelScope.launch {
@@ -4281,7 +4357,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bf
              }
  
          fun setModulesMenu(value: ModulesMenu) {
-@@ -283,14 +355,10 @@ class ModulesViewModel
+@@ -283,14 +352,10 @@ class ModulesViewModel
                  ModuleOps(
                      isOpsRunning = opsTasks.contains(module.id),
                      toggle = {
@@ -4298,7 +4374,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bf
                      },
                  )
  
-@@ -298,14 +366,10 @@ class ModulesViewModel
+@@ -298,14 +363,10 @@ class ModulesViewModel
                  ModuleOps(
                      isOpsRunning = opsTasks.contains(module.id),
                      toggle = {
@@ -4315,7 +4391,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bf
                      },
                  )
  
-@@ -314,9 +378,7 @@ class ModulesViewModel
+@@ -314,9 +375,7 @@ class ModulesViewModel
                      isOpsRunning = opsTasks.contains(module.id),
                      toggle = {},
                      change = {
@@ -4326,7 +4402,7 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bf
                      },
                  )
  
-@@ -330,96 +392,100 @@ class ModulesViewModel
+@@ -330,96 +389,100 @@ class ModulesViewModel
  
          @Composable
          fun getVersionItem(module: LocalModule): VersionItem? {
@@ -4430,8 +4506,8 @@ index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..95ff88e81669ac38426c6cce674fb6bf
 +                        current.state in listOf(State.ENABLE, State.DISABLE)) { "Installed module changed; refresh first" }
 +                    check(policyStore.permits(module.id.id, item.versionCode) && localRepository.hasUpdatableTag(module.id.id)) { "Version policy no longer permits this update" }
 +                    check(item.versionCode > current.versionCode) { "Update is no longer newer" }
-+                    val blacklist = getBlacklistById(module.id.id)
-+                    check(!Blacklist.isBlacklisted(userPreferencesRepository.data.first().blacklistAlerts, blacklist)) { "Module is blacklisted" }
++                    val blacklist = localRepository.getAllBlacklistEntriesAsFlow().first()
++                    check(!Blacklist.blocksModule(userPreferencesRepository.data.first().blacklistAlerts, blacklist, module.id.id)) { "Module is blacklisted" }
 +                    if (item.repoUrl.isNotBlank()) {
 +                        val source = localRepository.getRepoAll().singleOrNull { it.url == item.repoUrl }
 +                        check(source != null && source.enable && source.isCompatible) { "Update source is unavailable" }

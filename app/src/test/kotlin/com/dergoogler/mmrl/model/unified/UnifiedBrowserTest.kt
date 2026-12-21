@@ -4,6 +4,7 @@ import com.dergoogler.mmrl.database.entity.Repo
 import com.dergoogler.mmrl.model.local.LocalModule
 import com.dergoogler.mmrl.model.local.ModuleVersionPolicy
 import com.dergoogler.mmrl.model.local.State
+import com.dergoogler.mmrl.model.online.Blacklist
 import com.dergoogler.mmrl.model.online.OnlineModule
 import com.dergoogler.mmrl.model.online.TrackJson
 import com.dergoogler.mmrl.model.online.VersionItem
@@ -89,5 +90,24 @@ class UnifiedBrowserTest {
         assertFalse(source.canUpdate)
         assertEquals(2, result.size)
         assertNotEquals(repo, repo.copy(enabled = false))
+    }
+    @Test fun blacklistUsesCanonicalIdentityConsistentlyForBrowserAndExecution() {
+        val entries = listOf(
+            Blacklist("MOD", "https://example.org"),
+            Blacklist("mod", "https://example.org", antifeatures = listOf("NoSourceSince")),
+            Blacklist("notice", "https://example.org", antifeatures = listOf("NoSourceSince")),
+            Blacklist("invalid", ""),
+        )
+        val blocked = Blacklist.blockedIds(true, entries)
+        assertEquals(setOf("mod"), blocked)
+        assertTrue(Blacklist.blocksModule(true, entries, "Mod"))
+        assertFalse(Blacklist.blocksModule(true, entries, "notice"))
+        assertFalse(Blacklist.blocksModule(true, entries, "invalid"))
+        assertFalse(Blacklist.blocksModule(true, entries, "other"))
+        assertFalse(Blacklist.blocksModule(false, entries, "mod"))
+        assertTrue(Blacklist.blockedIds(false, entries).isEmpty())
+        val source = repo("https://example.org/a")
+        assertFalse(rows(locals = listOf(local("Mod")), repos = listOf(source), blacklisted = blocked).single().canUpdate)
+        assertTrue(rows(locals = listOf(local("Mod")), repos = listOf(source), blacklisted = Blacklist.blockedIds(false, entries)).single().canUpdate)
     }
 }

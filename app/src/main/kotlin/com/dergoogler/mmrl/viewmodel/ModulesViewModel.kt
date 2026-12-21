@@ -26,6 +26,7 @@ import com.dergoogler.mmrl.datastore.model.Option
 import com.dergoogler.mmrl.model.json.UpdateJson
 import com.dergoogler.mmrl.model.local.LocalModule
 import com.dergoogler.mmrl.model.local.State
+import com.dergoogler.mmrl.model.online.Blacklist
 import com.dergoogler.mmrl.model.online.VersionItem
 import com.dergoogler.mmrl.platform.PlatformManager
 import com.dergoogler.mmrl.platform.content.LocalModule.Companion.hasAction
@@ -51,7 +52,6 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import timber.log.Timber
 import java.io.File
 import javax.inject.Inject
@@ -87,8 +87,6 @@ class ModulesViewModel
                         moduleCompatibility
                     }
                 }
-
-        fun getBlacklist(id: String?) = runBlocking { getBlacklistById(id) }
 
         private val modulesMenu
             get() =
@@ -142,8 +140,7 @@ class ModulesViewModel
             userPreferencesRepository.data) { inputs, device, blacklist, prefs ->
             withContext(Dispatchers.Default) {
                 UnifiedBrowser.build(inputs.locals, inputs.repos, inputs.direct, inputs.policies, inputs.ignored,
-                    blacklist.filter { com.dergoogler.mmrl.model.online.Blacklist.isBlacklisted(prefs.blacklistAlerts, it) }
-                        .map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }.toSet(),
+                    Blacklist.blockedIds(prefs.blacklistAlerts, blacklist),
                     policyStore.policyError != null, device)
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -437,8 +434,8 @@ class ModulesViewModel
                         current.state in listOf(State.ENABLE, State.DISABLE)) { "Installed module changed; refresh first" }
                     check(policyStore.permits(module.id.id, item.versionCode) && localRepository.hasUpdatableTag(module.id.id)) { "Version policy no longer permits this update" }
                     check(item.versionCode > current.versionCode) { "Update is no longer newer" }
-                    val blacklist = getBlacklistById(module.id.id)
-                    check(!Blacklist.isBlacklisted(userPreferencesRepository.data.first().blacklistAlerts, blacklist)) { "Module is blacklisted" }
+                    val blacklist = localRepository.getAllBlacklistEntriesAsFlow().first()
+                    check(!Blacklist.blocksModule(userPreferencesRepository.data.first().blacklistAlerts, blacklist, module.id.id)) { "Module is blacklisted" }
                     if (item.repoUrl.isNotBlank()) {
                         val source = localRepository.getRepoAll().singleOrNull { it.url == item.repoUrl }
                         check(source != null && source.enable && source.isCompatible) { "Update source is unavailable" }
