@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
+import com.dergoogler.mmrl.repository.normalizeRepositoryUrlInput
 import com.dergoogler.mmrl.database.entity.Repo.Companion.toRepo
 import com.dergoogler.mmrl.datastore.UserPreferencesRepository
 import com.dergoogler.mmrl.datastore.model.Option
@@ -63,8 +64,11 @@ class RepositoriesViewModel
 
         private inline fun <T> T.refreshing(callback: T.() -> Unit) {
             progressFlow.update { true }
-            callback()
-            progressFlow.update { false }
+            try {
+                callback()
+            } finally {
+                progressFlow.update { false }
+            }
         }
 
         init {
@@ -130,14 +134,13 @@ class RepositoriesViewModel
             onFailure: (Throwable) -> Unit,
         ) = viewModelScope.launch {
             refreshing {
-                modulesRepository.getRepo(url.toRepo()).apply {
-                    onFailure(onFailure)
-                    onSuccess?.let {
-                        onSuccess {
-                            it()
-                        }
-                    }
+                val normalized = runCatching { normalizeRepositoryUrlInput(url) }.getOrElse {
+                    onFailure(it)
+                    return@refreshing
                 }
+                modulesRepository.getRepo(normalized.toRepo(), allowCreate = true)
+                    .onFailure(onFailure)
+                    .onSuccess { onSuccess?.invoke() }
             }
         }
 
@@ -148,8 +151,7 @@ class RepositoriesViewModel
 
         fun delete(repo: RepoState) =
             viewModelScope.launch {
-                localRepository.deleteRepo(repo.toRepo())
-                localRepository.deleteOnlineByUrl(repo.url)
+                localRepository.removeCatalog(repo.toRepo())
             }
 
         fun getUpdate(

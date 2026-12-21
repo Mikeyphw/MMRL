@@ -41,7 +41,6 @@ squareRetrofit = "2.11.0"
 squareOkhttp = "4.12.0"
 squareMoshi = "1.15.1"
 runtimeAndroid = "1.7.6"
-mmrlx = "1.0.152"
 webuiXPortable = "c92f5f6c3c"
 workRuntimeKtx = "2.10.0"
 lifecycleProcess = "2.8.7"
@@ -50,6 +49,8 @@ parcelablelist = "2.0.1"
 zoomableVersion = "2.2.0"
 kotlinVersion = "2.2.0"
 junit = "4.13.2"
+androidxTestCore = "1.6.1"
+androidxTestRunner = "1.6.2"
 junitVersion = "1.2.1"
 espressoCore = "3.6.1"
 material = "1.12.0"
@@ -59,6 +60,9 @@ swiperefreshlayout = "1.1.0"
 composedestinations = "2.2.0"
 
 [libraries]
+square-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "squareOkhttp" }
+androidx-test-core = { group = "androidx.test", name = "core", version.ref = "androidxTestCore" }
+androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
 composedestinations-ksp = { module = "io.github.raamcosta.compose-destinations:ksp", version.ref = "composedestinations" }
 composedestinations-core = { module = "io.github.raamcosta.compose-destinations:core", version.ref = "composedestinations" }
 apache-commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "apacheCommons" }
@@ -137,8 +141,6 @@ dev-rikka-rikkax-parcelablelist = { module = "dev.rikka.rikkax.parcelablelist:pa
 
 markwon-core = "io.noties.markwon:core:4.6.2"
 hiddenApiBypass = "org.lsposed.hiddenapibypass:hiddenapibypass:6.1"
-mmrlx-terminal = { module = "dev.mmrlx:terminal", version.ref = "mmrlx" }
-mmrlx-webui-core = { module = "dev.mmrlx:webui.core", version.ref = "mmrlx" }
 timber = "com.jakewharton.timber:timber:5.0.1"
 
 # Dependencies of the included build-logic

@@ -93,14 +93,6 @@ data class OnlineModule(
             require = requires(platform),
         )
 
-    override fun equals(other: Any?): Boolean =
-        when (other) {
-            is OnlineModule -> id == other.id
-            else -> false
-        }
-
-    override fun hashCode(): Int = id.hashCode()
-
     companion object {
         fun example() =
             OnlineModule(

@@ -17,8 +17,7 @@ data class OnlineState(
         ): OnlineState {
             val installed =
                 local != null &&
-                    local.id.equals(id) &&
-                    local.author == author
+                    local.id.toString() == id
 
             val updatable =
                 local !== null &&

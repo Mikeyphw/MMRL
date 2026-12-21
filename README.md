@@ -1,9 +1,12 @@
-# MMRL
+# MMRL Fork
 
+This is an independent reconstruction of [MMRLApp/MMRL](https://github.com/MMRLApp/MMRL), with selected functionality from [MMRL-Legacy](https://github.com/Mikeyphw/MMRL-Legacy).
 
-![GitHub Release](https://img.shields.io/github/v/release/MMRLApp/MMRL?label=Latest%20Release)
-![Google Play Release](https://img.shields.io/endpoint?url=https%3A%2F%2Fplay.cuzi.workers.dev%2Fplay%3Fi%3Dcom.dergoogler.mmrl%26l%3DInstalls%26m%3D%24shortinstalls&label=Google%20Play&color=red)
-![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/MMRLApp/MMRL/total?label=GitHub%20Downloads)
+- Fork releases and issues: [Mikeyphw/MMRL](https://github.com/Mikeyphw/MMRL)
+- [Reconstruction roadmap](docs/reconstruction/ROADMAP.md) and [source identities](docs/reconstruction/source-identities.json)
+- Upstream credits and project documentation are retained below. Upstream Play Store, translation, legal and community services are not operated by this fork.
+
+The reconstruction is in development; the feature list below describes the inherited upstream project and is not a claim of completed fork qualification.
 
 An app for managing, sharing, and exploring Magisk modules across repositories.
 

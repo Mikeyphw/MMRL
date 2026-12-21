@@ -1,5 +1,7 @@
 package com.dergoogler.mmrl.repository
 
+import androidx.room.withTransaction
+import com.dergoogler.mmrl.database.AppDatabase
 import com.dergoogler.mmrl.database.dao.BlacklistDao
 import com.dergoogler.mmrl.database.dao.JoinDao
 import com.dergoogler.mmrl.database.dao.LocalDao
@@ -16,6 +18,7 @@ import com.dergoogler.mmrl.ext.merge
 import com.dergoogler.mmrl.model.local.LocalModule
 import com.dergoogler.mmrl.model.online.Blacklist
 import com.dergoogler.mmrl.model.online.OnlineModule
+import com.dergoogler.mmrl.model.online.ModulesJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -26,6 +29,7 @@ import javax.inject.Singleton
 class LocalRepository
     @Inject
     constructor(
+        private val database: AppDatabase,
         private val repoDao: RepoDao,
         private val onlineDao: OnlineDao,
         private val versionDao: VersionDao,
@@ -139,49 +143,13 @@ class LocalRepository
 
         fun getOnlineAllAsFlow(duplicates: Boolean = false) =
             joinDao.getOnlineAllAsFlow().map { list ->
-                if (duplicates) {
-                    return@map list.map { it.toModule().copy(versions = getVersionById(it.id)) }
-                }
-
-                val values = mutableListOf<OnlineModule>()
-                list.forEach { entity ->
-                    val new = entity.toModule()
-
-                    if (new in values) {
-                        val old = values.first { it.id == new.id }
-                        if (new.versionCode > old.versionCode) {
-                            values.remove(old)
-                            values.add(new.copy(versions = old.versions))
-                        }
-                    } else {
-                        values.add(
-                            new.copy(versions = getVersionById(new.id)),
-                        )
-                    }
-                }
-                values
+                val selected = if (duplicates) list else selectCatalogRepresentatives(list)
+                selected.map { it.toModule(getVersionByIdAndUrl(it.id, it.repoUrl)) }
             }
 
         fun getOnlineAllByUrlAsFlow(repoUrl: String) =
             joinDao.getOnlineAllByUrlAsFlow(repoUrl).map { list ->
-                val values = mutableListOf<OnlineModule>()
-                list.forEach { entity ->
-                    val new = entity.toModule()
-
-                    if (new in values) {
-                        val old = values.first { it.id == new.id }
-                        if (new.versionCode > old.versionCode) {
-                            values.remove(old)
-                            values.add(new.copy(versions = old.versions))
-                        }
-                    } else {
-                        values.add(
-                            new.copy(versions = getVersionByIdAndUrl(new.id, repoUrl)),
-                        )
-                    }
-                }
-
-                return@map values
+                list.map { it.toModule(getVersionByIdAndUrl(it.id, repoUrl)) }
             }
 
         suspend fun getOnlineByIdAndUrl(
@@ -193,7 +161,7 @@ class LocalRepository
 
         suspend fun getOnlineAllById(id: String) =
             withContext(Dispatchers.IO) {
-                onlineDao.getAllById(id).map { it.toModule(getVersionById(it.id)) }
+                joinDao.getOnlineAllById(id).map { it.toModule(getVersionByIdAndUrl(it.id, it.repoUrl)) }
             }
 
         suspend fun getOnlineAllByUrl(url: String) =
@@ -205,10 +173,24 @@ class LocalRepository
             id: String,
             repoUrl: String,
         ) = withContext(Dispatchers.IO) {
-            onlineDao.getAllByIdAndUrl(id, repoUrl).map { it.toModule() }
+            onlineDao.getAllByIdAndUrl(id, repoUrl).map { it.toModule(getVersionByIdAndUrl(it.id, repoUrl)) }
         }
 
-        suspend fun insertOnline(
+        /** Persist metadata and all source-owned rows together, or retain the prior catalog. */
+        suspend fun replaceCatalog(repo: Repo, catalog: ModulesJson, allowCreate: Boolean = false) = database.withTransaction {
+            val current = repoDao.getAll().firstOrNull { it.url == repo.url }
+            check(current != null || allowCreate) { "Repository was removed before refresh completed" }
+            repoDao.insert((current ?: repo).copy(catalog))
+            deleteOnlineByUrl(repo.url)
+            insertOnline(catalog.modules, repo.url)
+        }
+
+        suspend fun removeCatalog(repo: Repo) = database.withTransaction {
+            deleteOnlineByUrl(repo.url)
+            repoDao.delete(repo)
+        }
+
+        private suspend fun insertOnline(
             list: List<OnlineModule>,
             repoUrl: String,
         ) = withContext(Dispatchers.IO) {
@@ -236,7 +218,7 @@ class LocalRepository
             )
         }
 
-        suspend fun deleteOnlineByUrl(repoUrl: String) =
+        private suspend fun deleteOnlineByUrl(repoUrl: String) =
             withContext(Dispatchers.IO) {
                 versionDao.deleteByUrl(repoUrl)
                 onlineDao.deleteByUrl(repoUrl)

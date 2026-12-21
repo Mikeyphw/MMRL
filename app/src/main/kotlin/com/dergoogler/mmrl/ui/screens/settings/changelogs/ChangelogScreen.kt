@@ -16,8 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.dergoogler.mmrl.R
 import com.dergoogler.mmrl.model.online.Changelog
-import com.dergoogler.mmrl.network.runRequest
-import com.dergoogler.mmrl.stub.IMMRLApiManager
+import com.dergoogler.mmrl.network.ForkReleaseSource
 import com.dergoogler.mmrl.ui.component.Loading
 import com.dergoogler.mmrl.ui.component.ScaffoldDefaults
 import com.dergoogler.mmrl.ui.component.SettingsScaffold
@@ -28,8 +27,6 @@ import com.dergoogler.mmrl.ui.screens.settings.changelogs.items.ChangelogItem
 import com.ramcosta.composedestinations.annotation.Destination
 import com.ramcosta.composedestinations.annotation.RootGraph
 import dev.chrisbanes.haze.hazeSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 @Destination<RootGraph>
@@ -39,12 +36,7 @@ fun ChangelogScreen() {
     var changelog by remember { mutableStateOf<List<Changelog>?>(null) }
 
     LaunchedEffect(Unit) {
-        runRequest {
-            withContext(Dispatchers.IO) {
-                val api = IMMRLApiManager.build()
-                return@withContext api.changelog.execute()
-            }
-        }.onSuccess { list ->
+        ForkReleaseSource.load().onSuccess { list ->
             changelog = list
         }.onFailure {
             Timber.e(it, "unable to get changelog")
