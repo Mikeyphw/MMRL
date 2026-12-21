@@ -25,8 +25,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           validate-wrappers: true
+      - name: Prepare Android SDK manager
+        uses: android-actions/setup-android@v3
       - name: Android SDK
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v sdkmanager
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'ndk;29.0.14206865' 'cmake;3.22.1'
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -f "$ANDROID_HOME/build-tools/36.0.0/source.properties"
+          test -f "$ANDROID_HOME/ndk/29.0.14206865/source.properties"
+          test -f "$ANDROID_HOME/cmake/3.22.1/source.properties"
+          test -x "$ANDROID_HOME/platform-tools/adb"
       - name: Android debug build and JVM tests
         run: ./gradlew --no-daemon :app:assembleOfficialDebug :app:testOfficialDebugUnitTest :app:assembleOfficialDebugAndroidTest
       - uses: actions/upload-artifact@v4

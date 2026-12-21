@@ -64,13 +64,13 @@
       "sha256": "2d181479e83738dbfb8f8ebf0bd7b4373257de499b78d298e911d22172ad333f"
     }
   ],
-  "projection_tree": "eebe23bcd385d4ab2d167a99eff268e7582a1429",
+  "projection_tree": "a0da79e222bdccaa9accb4ab1d526d1759002571",
   "retained": [
     {
       "mode": "100644",
-      "oid": "01f2e93dc27ff493afb1666cfff5d402d77fec8f",
+      "oid": "0db546538250ee492f3fd4d1b61f61964ad07a33",
       "path": ".github/workflows/mmrl-ci.yml",
-      "sha256": "85c847728a9fbf9bfb8bc10f45bff0799409b4cbf1a78660372047dcb7027fc4"
+      "sha256": "9e3f68a538a8de26f6e8b6cfff58707b2f65f199b9ac36d5fb2f5bf89a33fd69"
     },
     {
       "mode": "100644",
@@ -221,6 +221,12 @@
       "oid": "910e83590c888369c86e4e466f0da13293ec6203",
       "path": "terminal-compat/src/main/kotlin/dev/mmrlx/terminal/TerminalEmulator.kt",
       "sha256": "7ef8f91f55a30281ea331af6cea97540c68c3f37b9695ee947a52276994b3295"
+    },
+    {
+      "mode": "100644",
+      "oid": "15d20fffe5387457726acd5a2a5ac0e13c93c67a",
+      "path": "tests/test_android_ci.py",
+      "sha256": "b7d8dd7b03d363d150de49e0bae7f93309998ff62a05dff978134415b7ec4e73"
     },
     {
       "mode": "100644",
