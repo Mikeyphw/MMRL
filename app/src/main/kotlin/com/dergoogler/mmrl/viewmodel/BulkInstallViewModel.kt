@@ -48,6 +48,10 @@ class BulkInstallViewModel
             onSuccess: () -> Unit,
             onFailure: (error: String) -> Unit,
         ) {
+            if (!policyStore.permits(module.id, module.versionItem.versionCode)) {
+                onFailure("Version policy blocks ${module.name}")
+                return
+            }
             val currentModules = bulkModulesFlow.value
             if (currentModules.contains(module)) {
                 onFailure(context.getString(R.string.bulk_install_module_already_added))
@@ -82,6 +86,8 @@ class BulkInstallViewModel
             viewModelScope.launch {
                 try {
                     require(items.isNotEmpty()) { "No modules selected" }
+                    require(items.map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }.distinct().size == items.size) { "Duplicate module IDs in batch" }
+                    items.forEach { policyStore.requireAllowed(it.id, it.versionItem.versionCode) }
                     DownloadService.ensurePermission(context)
                     val path = userPreferencesRepository.data.first().downloadPath
                     val results = supervisorScope {
@@ -97,6 +103,7 @@ class BulkInstallViewModel
                                             sourceUrl = item.repoUrl,
                                             sourceProvenance = item.sourceProvenance,
                                             expectedModuleId = module.id,
+                                            expectedVersionCode = item.versionCode,
                                             filename = Utils.getFilename(module.name, item.version, item.versionCode, "zip"),
                                             title = module.name,
                                             desc = item.versionDisplay,

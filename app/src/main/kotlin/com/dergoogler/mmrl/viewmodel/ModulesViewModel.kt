@@ -30,6 +30,7 @@ import com.dergoogler.mmrl.platform.content.ModuleCompatibility
 import com.dergoogler.mmrl.platform.model.ModId
 import com.dergoogler.mmrl.platform.stub.IModuleOpsCallback
 import com.dergoogler.mmrl.repository.LocalRepository
+import com.dergoogler.mmrl.repository.snapshotName
 import com.dergoogler.mmrl.repository.ModulesRepository
 import com.dergoogler.mmrl.service.DownloadService
 import com.dergoogler.mmrl.utils.Utils
@@ -110,7 +111,6 @@ class ModulesViewModel
             isLoadingFlow.update { false }
         }
 
-        private val versionItemCache = mutableStateMapOf<ModId, VersionItem?>()
 
         private val opsTasks = mutableStateListOf<ModId>()
         private fun mutateModule(module: LocalModule, target: State, useShell: Boolean) {
@@ -160,7 +160,6 @@ class ModulesViewModel
                 localRepository.getLocalAllAsFlow(),
                 modulesMenu,
             ) { list, menu ->
-                if (list.isEmpty()) return@combine
 
                 cacheFlow.value =
                     list
@@ -263,9 +262,13 @@ class ModulesViewModel
 
         fun getLocalAll() =
             viewModelScope.launch {
-                refreshing {
+                isLoadingFlow.value = true
+                try {
                     modulesRepository.getLocalAll()
-                }
+                    modulesRepository.refreshUpdateCandidates()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { Timber.w(error, "Cannot refresh module inventory") }
+                finally { isLoadingFlow.value = false }
             }
 
         fun setModulesMenu(value: ModulesMenu) {
@@ -319,31 +322,30 @@ class ModulesViewModel
 
         @Composable
         fun getVersionItem(module: LocalModule): VersionItem? {
-            val item by remember {
-                derivedStateOf { versionItemCache[module.id] }
+            val updates by modulesRepository.eligibleUpdates.collectAsStateWithLifecycle()
+            return updates[com.dergoogler.mmrl.model.ModuleIdentity.canonical(module.id.id)]
+                ?.takeIf { policyStore.permits(module.id.id, it.versionCode) }
+        }
+
+        fun setVersionPolicy(policy: com.dergoogler.mmrl.model.local.ModuleVersionPolicy) =
+            viewModelScope.launch {
+                try {
+                    modulesRepository.setVersionPolicy(policy)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { Toast.makeText(context, error.message ?: "Policy change failed", Toast.LENGTH_LONG).show() }
             }
 
-            LaunchedEffect(key1 = module) {
-                if (!localRepository.hasUpdatableTag(module.id.toString())) {
-                    versionItemCache.remove(module.id)
-                    return@LaunchedEffect
-                }
+        suspend fun captureSnapshot(label: String): com.dergoogler.mmrl.model.local.ModuleSnapshot {
+            return policyStore.saveSnapshot(label) { modulesRepository.freshSnapshotInventory() }
+        }
 
-                if (versionItemCache.containsKey(module.id)) return@LaunchedEffect
-
-                val versionItem =
-                    if (module.updateJson.isNotBlank()) {
-                        UpdateJson.loadToVersionItem(module.updateJson)
-                    } else {
-                        localRepository
-                            .getVersionById(module.id.toString())
-                            .firstOrNull()
-                    }
-
-                versionItemCache[module.id] = versionItem
+        suspend fun compareSnapshot(snapshot: com.dergoogler.mmrl.model.local.ModuleSnapshot): Pair<Boolean, List<com.dergoogler.mmrl.model.local.ModuleSnapshotPlanItem>> {
+            return policyStore.withPolicyLock {
+                check(policyStore.policyError == null) { checkNotNull(policyStore.policyError) }
+                val (manager, modules, disabled) = modulesRepository.freshSnapshotInventory()
+                (snapshot.manager in setOf(manager.name, manager.snapshotName()) && snapshot.androidSdk == android.os.Build.VERSION.SDK_INT) to
+                    com.dergoogler.mmrl.model.local.ModuleSnapshotPlanner.compare(snapshot, policyStore.snapshotItems(modules, disabledNotifications = disabled))
             }
-
-            return item
         }
 
         private val activeDownloads = mutableSetOf<String>()
@@ -367,6 +369,7 @@ class ModulesViewModel
                             sourceUrl = item.repoUrl,
                             sourceProvenance = item.sourceProvenance,
                             expectedModuleId = module.id.toString(),
+                            expectedVersionCode = item.versionCode,
                             filename = Utils.getFilename(module.name, item.version, item.versionCode, "zip"),
                             title = module.name,
                             desc = item.versionDisplay,

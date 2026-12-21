@@ -60,6 +60,11 @@ internal fun Toolbar() {
     val scrollBehavior = LocalScrollBehavior.current
 
     val scope = rememberCoroutineScope()
+    var policyOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (policyOpen) com.dergoogler.mmrl.ui.screens.modules.VersionPolicyDialog(
+        moduleId = module.id, moduleName = module.name, installed = viewModel.local, policy = viewModel.selectedPolicy, error = viewModel.policyStore.policyError,
+        onDismiss = { policyOpen = false }, onSave = viewModel::setVersionPolicy,
+    )
 
     val state = scrollBehavior.state
 
@@ -174,7 +179,7 @@ internal fun Toolbar() {
                     )
                 }
 
-                lastVersionItem.isValid {
+                lastVersionItem.takeIf { it.repoUrl.isNotBlank() }.isValid {
                     DropdownMenuItem(
                         leadingIcon = {
                             Icon(
@@ -194,41 +199,13 @@ internal fun Toolbar() {
                     )
                 }
 
-                local.isValid {
-                    DropdownMenuItem(
-                        leadingIcon = {
-                            Icon(
-                                painter =
-                                    painterResource(
-                                        id =
-                                            if (viewModel.notifyUpdates) {
-                                                R.drawable.target_off
-                                            } else {
-                                                R.drawable.target
-                                            },
-                                    ),
-                                contentDescription = null,
-                            )
-                        },
-                        text = {
-                            Text(
-                                text =
-                                    stringResource(
-                                        id =
-                                            if (viewModel.notifyUpdates) {
-                                                R.string.view_module_update_ignore
-                                            } else {
-                                                R.string.view_module_update_notify
-                                            },
-                                    ),
-                            )
-                        },
-                        onClick = {
-                            viewModel.menuExpanded = false
-                            viewModel.setUpdatesTag(!viewModel.notifyUpdates)
-                        },
-                    )
-                }
+                DropdownMenuItem(
+                    text = { Text("Version policy: ${viewModel.selectedPolicy?.statusLabel() ?: "Following latest"}") },
+                    onClick = {
+                        viewModel.menuExpanded = false
+                        policyOpen = true
+                    },
+                )
             }
         },
     )

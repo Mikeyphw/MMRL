@@ -104,9 +104,12 @@ constructor(
                     com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy.validateModuleZip(file) { job.ensureActive() }
                     val digest = file.inputStream().use { com.dergoogler.mmrl.service.DownloadPolicy.digest(it) { job.ensureActive() } }
                     com.dergoogler.mmrl.service.DownloadStorage(context).verifyStaged(uri, digest)
-                    val archiveId = com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy.moduleProperties(file)["id"]
+                    val props = com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy.moduleProperties(file)
+                    val archiveId = props["id"]
                     require(archiveId != null && com.dergoogler.mmrl.model.ModuleIdentity.isSafeId(archiveId)) { "Invalid archive module ID" }
+                    policyStore.requireAllowed(archiveId, props["versionCode"]?.toIntOrNull())
                     val info = checkNotNull(PlatformManager.moduleManager.getModuleInfo(file.path)) { "Cannot inspect module ZIP" }
+                    policyStore.requireAllowed(archiveId, info.versionCode)
                     require(info.id.id == archiveId && com.dergoogler.mmrl.model.ModuleIdentity.isSafeId(info.id.id)) { "Invalid module ID" }
                     require(!Blacklist.isBlacklisted(preferences.blacklistAlerts, getBlacklistById(info.id.id))) {
                         "Installation blocked by module blacklist"
@@ -188,7 +191,11 @@ constructor(
 
             val emu = emulatorReady.await()
             val moduleId = module?.id?.id ?: return@withContext false
-            com.dergoogler.mmrl.operation.ActiveModuleOperations.begin(context, moduleId, "install", checkNotNull(module).versionCode.toString())
+            policyStore.withPolicyLock {
+                policyStore.requireAllowed(moduleId, checkNotNull(module).versionCode)
+                policyStore.requireAllowed(moduleId, com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy.moduleProperties(zipFile)["versionCode"]?.toIntOrNull())
+                com.dergoogler.mmrl.operation.ActiveModuleOperations.begin(context, moduleId, "install", checkNotNull(module).versionCode.toString())
+            }
             var known = false
             try {
                 val result = emu.newSuperUserPty(installCommand, env)

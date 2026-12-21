@@ -14,15 +14,16 @@ data class OnlineState(
         fun OnlineModule.createState(
             local: LocalModule?,
             hasUpdatableTag: Boolean,
+            policy: com.dergoogler.mmrl.model.local.ModuleVersionPolicy? = null,
         ): OnlineState {
             val installed =
                 local != null &&
-                    local.id.toString() == id
+                    com.dergoogler.mmrl.model.ModuleIdentity.matches(local.id.id, id)
 
             val updatable =
                 local !== null &&
                     if (installed && hasUpdatableTag) {
-                        local.versionCode < versionCode
+                        versions.any { it.versionCode > local.versionCode && policy?.permits(it.versionCode) != false }
                     } else {
                         false
                     }

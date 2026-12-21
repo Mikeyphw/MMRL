@@ -26,6 +26,7 @@ open class MMRLViewModel
         val modulesRepository: ModulesRepository,
         val userPreferencesRepository: UserPreferencesRepository,
     ) : AndroidViewModel(application) {
+        val policyStore get() = modulesRepository.policyStore
         val isProviderAlive get() = PlatformManager.isAlive
         val platform get() = PlatformManager.platform
 

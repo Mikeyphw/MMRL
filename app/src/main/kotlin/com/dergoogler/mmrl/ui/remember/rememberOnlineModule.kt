@@ -1,6 +1,7 @@
 package com.dergoogler.mmrl.ui.remember
 
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -22,6 +23,10 @@ fun rememberOnlineModules(
     query: String = "",
 ): State<List<Pair<OnlineState, OnlineModule>>> {
     val localRepository = rememberLocalRepository()
+    val store = rememberModulesRepository().policyStore
+    val policies by store.policies.collectAsStateWithLifecycle()
+    val inventory by localRepository.getLocalAllAsFlow().collectAsStateWithLifecycle(initialValue = emptyList())
+    val tags by localRepository.getUpdatableTagsAsFlow().collectAsStateWithLifecycle(initialValue = emptyList())
     val prefs = LocalUserPreferences.current
     val repositoryMenu =
         remember(prefs) {
@@ -33,7 +38,7 @@ fun rememberOnlineModules(
         repo,
         repositoryMenu,
         query,
-        localRepository,
+        localRepository, policies, inventory, tags,
     ) {
         val modules = localRepository.getOnlineAllByUrl(repo.url)
 
@@ -52,7 +57,8 @@ fun rememberOnlineModules(
 
                     it.copy(versions = versionsList).createState(
                         local = local,
-                        hasUpdatableTag = localRepository.hasUpdatableTag(it.id),
+                        hasUpdatableTag = store.policyError == null && localRepository.hasUpdatableTag(it.id),
+                        policy = policies[com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)],
                     ) to it.copy(versions = versionsList)
                 }.sortedWith(
                     if (repositoryMenu.descending) {

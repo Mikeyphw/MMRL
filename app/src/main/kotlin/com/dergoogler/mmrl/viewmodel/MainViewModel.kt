@@ -12,6 +12,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -30,42 +31,16 @@ class MainViewModel
         val versionItemCache = mutableStateMapOf<String, VersionItem?>()
 
         init {
-            refreshUpdatableModules()
+            viewModelScope.launch {
+                modulesRepository.eligibleUpdates.collect { updates ->
+                    versionItemCache.clear()
+                    versionItemCache.putAll(updates)
+                    _updatableModuleCount.value = updates.size
+                }
+            }
         }
 
         fun refreshUpdatableModules() {
-            viewModelScope.launch {
-                val modules = localRepository.getLocalAllAsFlow().first()
-
-                val updatableModules =
-                    modules.filter {
-                        localRepository.hasUpdatableTag(it.id.toString())
-                    }
-
-                var count = 0
-
-                for (module in updatableModules) {
-                    val id = module.id.toString()
-
-                    val updateVersionItem =
-                        if (module.updateJson.isNotBlank()) {
-                            UpdateJson.loadToVersionItem(module.updateJson)
-                        } else {
-                            localRepository.getVersionById(id).firstOrNull()
-                        }
-
-                    val installedVersionCode = module.versionCode
-                    val updateVersionCode = updateVersionItem?.versionCode ?: -1
-
-                    if (updateVersionCode > installedVersionCode) {
-                        count++
-                        versionItemCache[id] = updateVersionItem
-                    } else {
-                        versionItemCache[id] = null
-                    }
-                }
-
-                _updatableModuleCount.value = count
-            }
+            modulesRepository.refreshUpdateCandidates()
         }
     }

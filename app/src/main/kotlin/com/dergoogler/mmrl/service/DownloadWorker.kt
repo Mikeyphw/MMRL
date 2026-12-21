@@ -56,13 +56,46 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val storage = DownloadStorage(applicationContext)
         val context = kotlinx.coroutines.currentCoroutineContext()
         val checkActive = { context.ensureActive() }
+        val policies = com.dergoogler.mmrl.repository.ModulePolicyStore.get(applicationContext)
+        val requestedId = inputData.getString("module")
+        val advertisedCode = inputData.getInt("versionCode", -1).takeIf { it >= 0 }
+        fun authorizeRequest() = policies.requireAllowed(checkNotNull(requestedId) { "Missing module identity" }, advertisedCode)
+        fun authorizeArchive(archive: File) {
+            policies.requireArtifactAllowed(checkNotNull(requestedId), advertisedCode, GitHubArtifactArchivePolicy.moduleProperties(archive))
+        }
+        fun authorizePublished(uri: Uri) {
+            authorizeRequest()
+            // B03 receipts have no version metadata. Reopen only digest-verified bytes in private staging.
+            if (policies.policy(checkNotNull(requestedId)) != null) {
+                val file = File.createTempFile("policy-", ".zip", storage.directory(id))
+                try {
+                    checkNotNull(applicationContext.contentResolver.openInputStream(uri)).use { input ->
+                        file.outputStream().use { output ->
+                            val buffer = ByteArray(65536)
+                            var size = 0L
+                            while (true) {
+                                checkActive()
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                if (count == 0) continue
+                                size = com.dergoogler.mmrl.network.NetworkPolicy.addReceivedBytes(size, count)
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                    storage.verifyStaged(uri, file.inputStream().use { DownloadPolicy.digest(it, checkActive) })
+                    authorizeArchive(file)
+                } finally { file.delete() }
+            }
+        }
         try {
             // A previous process may have committed publication but died before WorkManager's result.
             val rawTarget = File(checkNotNull(inputData.getString("target")))
             val target = DownloadPolicy.destination(rawTarget.parentFile!!.path, rawTarget.name, Const.PUBLIC_DOWNLOADS)
             require(target.path == rawTarget.path) { "Download destination changed" }
+            authorizeRequest()
             val recovered = storage.recover(id, identity, checkActive) ?: storage.reuse(identity, target, checkActive)
-            if (recovered != null) return@withContext completed(recovered)
+            if (recovered != null) { policies.withPolicyLock { authorizePublished(recovered) }; return@withContext completed(recovered) }
             val url = checkNotNull(inputData.getString("url"))
             val source = inputData.getString("source")
             val githubSpec = runCatching { GitHubSourceSpec.fromSourceUrl(source) }.getOrNull()
@@ -96,13 +129,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         checkActive = checkActive,
                     ).file else downloaded
                     GitHubArtifactArchivePolicy.validateModuleZip(archive, checkActive)
-                    val actual = GitHubArtifactArchivePolicy.moduleProperties(archive)["id"]
-                    require(actual != null && ModuleIdentity.isSafeId(actual)) { "Downloaded ZIP has no valid module identity" }
-                    inputData.getString("module")?.let { expected ->
-                        require(ModuleIdentity.matches(actual, expected)) { "Downloaded ZIP does not match the selected module identity" }
+                    policies.withPolicyLock {
+                        authorizeArchive(archive)
+                        checkActive()
+                        storage.publish(id, identity, archive, target, checkActive)
                     }
-                    checkActive()
-                    storage.publish(id, identity, archive, target, checkActive)
                 } finally {
                     ticker.cancel()
                 }
@@ -112,7 +143,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             throw cancelled
         } catch (error: Exception) {
             Timber.w("Module download failed: %s", error.javaClass.simpleName)
-            val published = runCatching { storage.recover(id, identity, checkActive) }.getOrNull()
+            val published = runCatching { storage.recover(id, identity, checkActive)?.also { uri -> policies.withPolicyLock { authorizePublished(uri) } } }.getOrNull()
             if (published != null) completed(published)
             else if (DownloadPolicy.retry(error, runAttemptCount)) Result.retry()
             else {

@@ -1,5 +1,6 @@
 package com.dergoogler.mmrl.ui.remember
 
+import kotlinx.coroutines.flow.collect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -118,45 +119,9 @@ fun rememberLocalModule(id: ModId): State<LocalModule?> {
 
 @Composable
 fun rememberUpdatableModuleCount(): State<Int> {
-    val localRepository = rememberLocalRepository()
-
-    val versionItemCache =
-        remember {
-            mutableStateMapOf<String, VersionItem?>()
-        }
-
-    return produceState(initialValue = 0, localRepository) {
-        localRepository.getLocalAllAsFlow().collect { modules ->
-            val updatableModules =
-                modules.filter {
-                    localRepository.hasUpdatableTag(it.id.toString())
-                }
-
-            var count = 0
-
-            for (module in updatableModules) {
-                val id = module.id.toString()
-
-                val updateVersionItem =
-                    if (module.updateJson.isNotBlank()) {
-                        UpdateJson.loadToVersionItem(module.updateJson)
-                    } else {
-                        localRepository.getVersionById(id).firstOrNull()
-                    }
-
-                val installedVersionCode = module.versionCode
-                val updateVersionCode = updateVersionItem?.versionCode ?: -1
-
-                if (updateVersionCode > installedVersionCode) {
-                    count++
-                    versionItemCache[id] = updateVersionItem
-                } else {
-                    versionItemCache[id] = null
-                }
-            }
-
-            value = count
-        }
+    val repository = rememberModulesRepository()
+    return produceState(initialValue = 0, repository) {
+        repository.eligibleUpdates.collect { value = it.size }
     }
 }
 

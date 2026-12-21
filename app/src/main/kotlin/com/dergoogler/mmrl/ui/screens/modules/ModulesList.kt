@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -151,6 +153,13 @@ private fun ModuleItem(
 
     val isBlacklisted by Blacklist.isBlacklisted(blacklist)
 
+    val policies by viewModel.policyStore.policies.collectAsStateWithLifecycle()
+    val tags by viewModel.localRepository.getUpdatableTagsAsFlow().collectAsStateWithLifecycle(initialValue = emptyList())
+    val legacyIgnored = tags.any { !it.updatable && com.dergoogler.mmrl.model.ModuleIdentity.matches(it.id, module.id.id) }
+    val policy = policies[com.dergoogler.mmrl.model.ModuleIdentity.canonical(module.id.id)]
+    var editingPolicy by remember { mutableStateOf(false) }
+    if (editingPolicy) VersionPolicyDialog(module.id.id, module.name, module, policy, viewModel.policyStore.policyError,
+        onDismiss = { editingPolicy = false }, onSave = { viewModel.setVersionPolicy(it) })
     val item = viewModel.getVersionItem(module)
     val progress = viewModel.getProgress(item, module.id.id)
 
@@ -194,6 +203,9 @@ private fun ModuleItem(
                 State.UPDATE -> StateIndicator(R.drawable.device_mobile_down)
                 else -> {}
             }
+        },
+        policyContent = {
+            TextButton(onClick = { editingPolicy = true }) { Text(policy?.statusLabel() ?: if (legacyIgnored) "Legacy update notifications off" else "Version policy: following latest") }
         },
         startTrailingButton = {
             module.hasAction.rememberTrue {
