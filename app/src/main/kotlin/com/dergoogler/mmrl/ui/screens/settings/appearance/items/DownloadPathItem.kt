@@ -50,16 +50,19 @@ private fun OpenDocumentTreeDialog(
     onConfirm: (String) -> Unit,
 ) {
     var name by remember {
-        mutableStateOf(File(path).toRelativeString(Const.PUBLIC_DOWNLOADS))
+        mutableStateOf(runCatching { File(path).toRelativeString(Const.PUBLIC_DOWNLOADS) }.getOrDefault(""))
     }
+
+    val destination = runCatching { com.dergoogler.mmrl.service.DownloadPolicy.destination(name, "module.zip", Const.PUBLIC_DOWNLOADS).parentFile }.getOrNull()
 
     TextFieldDialog(
         onDismissRequest = onClose,
         title = { Text(text = stringResource(id = R.string.settings_download_path)) },
         confirmButton = {
             TextButton(
+                enabled = destination != null,
                 onClick = {
-                    val new = Const.PUBLIC_DOWNLOADS.resolve(name)
+                    val new = checkNotNull(destination)
                     onConfirm(new.path)
                     onClose()
                 },
@@ -83,6 +86,8 @@ private fun OpenDocumentTreeDialog(
             shape = RoundedCornerShape(15.dp),
             label = { Text(text = Const.PUBLIC_DOWNLOADS.absolutePath) },
             singleLine = true,
+            isError = destination == null,
+            supportingText = { if (destination == null) Text("Choose a directory inside Downloads") },
         )
     }
 }

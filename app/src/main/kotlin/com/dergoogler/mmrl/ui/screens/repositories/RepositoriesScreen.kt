@@ -137,6 +137,7 @@ fun RepositoriesScreen() =
 
         val bulkDownload: (List<BulkModule>, Boolean) -> Unit = { item, install ->
             bulkInstallViewModel.downloadMultiple(
+                context = context,
                 items = item,
                 onAllSuccess = {
                     bulkInstallViewModel.clearBulkModules()
@@ -150,6 +151,7 @@ fun RepositoriesScreen() =
                 },
                 onFailure = {
                     Timber.e(it)
+                    android.widget.Toast.makeText(context, it.message ?: "Download failed", android.widget.Toast.LENGTH_LONG).show()
                 },
             )
         }

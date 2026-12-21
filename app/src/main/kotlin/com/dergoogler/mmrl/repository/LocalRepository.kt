@@ -89,6 +89,12 @@ class LocalRepository
                 localDao.insert(list.map { LocalModuleEntity(it) })
             }
 
+        suspend fun replaceLocalInventory(modules: List<LocalModule>) = database.withTransaction {
+            localDao.deleteAll()
+            localDao.insert(modules.map { LocalModuleEntity(it) })
+            clearUpdatableTag(modules.map { it.id.id })
+        }
+
         suspend fun deleteLocalAll() =
             withContext(Dispatchers.IO) {
                 localDao.deleteAll()

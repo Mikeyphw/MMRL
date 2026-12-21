@@ -29,7 +29,8 @@ class ActionActivity : TerminalActivity() {
             finish()
         } else {
             Log.d(TAG, "onCreate: $modId")
-            initAction(modId)
+            if (savedInstanceState?.getBoolean("operationStarted") == true) viewModel.restoreInterrupted()
+            viewModel.launchOperation { viewModel.runAction(modId) }
         }
 
         setBaseContent {
@@ -37,14 +38,13 @@ class ActionActivity : TerminalActivity() {
         }
     }
 
-    private fun initAction(modId: ModId) {
-        lifecycleScope.launch(Dispatchers.IO) {
-            viewModel.runAction(modId)
-        }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("operationStarted", viewModel.operationStarted)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
-        viewModel.destroy()
+        if (isFinishing) viewModel.cancelOperation()
         super.onDestroy()
     }
 

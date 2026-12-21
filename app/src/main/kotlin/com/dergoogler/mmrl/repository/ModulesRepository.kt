@@ -23,17 +23,19 @@ class ModulesRepository
     @Inject
     constructor(
         private val localRepository: LocalRepository,
-        @ApplicationContext context: Context,
+        @ApplicationContext private val context: Context,
     ) {
         private val githubTokenStore = GitHubTokenStore(context)
         private val refreshMutex = Mutex()
+        private val inventoryMutex = Mutex()
 
         suspend fun getLocalAll() =
             withContext(Dispatchers.IO) {
-                with(PlatformManager.moduleManager.modules) {
-                    localRepository.deleteLocalAll()
-                    localRepository.insertLocal(this)
-                    localRepository.clearUpdatableTag(map { it.id.id })
+                inventoryMutex.withLock {
+                    check(PlatformManager.isAlive) { "Root inventory unavailable" }
+                    val modules = PlatformManager.moduleManager.modules
+                    localRepository.replaceLocalInventory(modules)
+                    com.dergoogler.mmrl.operation.ActiveModuleOperations.reconcile(context, modules)
                 }
             }
 

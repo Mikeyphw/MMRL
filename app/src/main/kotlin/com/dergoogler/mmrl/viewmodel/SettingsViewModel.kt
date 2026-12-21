@@ -137,6 +137,7 @@ class SettingsViewModel
         fun setCheckModuleUpdatesInterval(value: Long) {
             viewModelScope.launch {
                 userPreferencesRepository.setCheckModuleUpdatesInterval(value)
+                if (userPreferencesRepository.data.first().moduleServiceEnabled) com.dergoogler.mmrl.service.ModuleService.start(getApplication<Application>(), value)
             }
         }
 
@@ -304,6 +305,9 @@ class SettingsViewModel
         fun setModuleServiceEnabled(value: Boolean) {
             viewModelScope.launch {
                 userPreferencesRepository.setModuleServiceEnabled(value)
+                val context = getApplication<Application>()
+                if (value) com.dergoogler.mmrl.service.ModuleService.start(context, userPreferencesRepository.data.first().checkModuleUpdatesInterval)
+                else com.dergoogler.mmrl.service.ModuleService.stop(context)
             }
         }
 

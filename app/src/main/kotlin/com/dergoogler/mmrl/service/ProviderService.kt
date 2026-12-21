@@ -17,10 +17,14 @@ import com.dergoogler.mmrl.platform.PLATFORM_KEY
 import com.dergoogler.mmrl.platform.Platform
 import com.dergoogler.mmrl.platform.Platform.Companion.getPlatform
 import com.dergoogler.mmrl.utils.initPlatform
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
 class ProviderService : LifecycleService() {
+    private var initialization: Job? = null
     override fun onCreate() {
         Timber.d("onCreate")
         super.onCreate()
@@ -28,6 +32,7 @@ class ProviderService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        initialization?.cancel()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         isActive = false
         Timber.d("onDestroy")
@@ -41,15 +46,20 @@ class ProviderService : LifecycleService() {
     ): Int {
         super.onStartCommand(intent, flags, startId)
 
-        if (intent == null) {
-            Timber.w("onStartCommand: intent is null")
-            return START_NOT_STICKY
-        }
-
         setForeground()
-
-        lifecycleScope.launch {
-            isActive = initPlatform(baseContext, intent.getPlatform() ?: return@launch)
+        initialization?.cancel()
+        initialization = lifecycleScope.launch {
+            val platform = intent?.getPlatform() ?: run {
+                val preferences = EntryPointAccessors.fromApplication(applicationContext, RepositoryRefreshEntryPoint::class.java)
+                    .userPreferencesRepository().data.first()
+                if (!preferences.providerServiceEnabled) {
+                    stopSelf(startId)
+                    return@launch
+                }
+                preferences.workingMode.toPlatform()
+            }
+            isActive = initPlatform(baseContext, platform)
+            if (!isActive) stopSelf(startId)
         }
 
         return START_STICKY

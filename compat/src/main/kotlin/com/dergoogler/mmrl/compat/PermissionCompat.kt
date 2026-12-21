@@ -55,16 +55,21 @@ object PermissionCompat {
         }
 
         val activity = context.findActivity()
-        if (activity !is ActivityResultRegistryOwner) return
+        if (activity !is ActivityResultRegistryOwner) {
+            callback(state)
+            return
+        }
 
         val activityResultRegistry = activity.activityResultRegistry
         val key = UUID.randomUUID().toString()
-        val launcher =
+        lateinit var launcher: androidx.activity.result.ActivityResultLauncher<Array<String>>
+        launcher =
             activityResultRegistry.register(
                 key,
                 ActivityResultContracts.RequestMultiplePermissions(),
-            ) { results ->
-                callback(PermissionState(results))
+            ) { _ ->
+                launcher.unregister()
+                callback(checkPermissions(context, permissions))
             }
 
         launcher.launch(permissions.toTypedArray())

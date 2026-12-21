@@ -113,7 +113,7 @@ fun NewViewScreen(
                 viewModel.installConfirm = false
                 InstallActivity.start(
                     context = context,
-                    uri = it.toUri(),
+                    uri = it,
                     confirm = false,
                 )
             }
@@ -161,6 +161,7 @@ fun NewViewScreen(
 
                     bulkModules.ifNotEmpty {
                         bulkInstallViewModel.downloadMultiple(
+                            context = context,
                             items = bulkModules,
                             onAllSuccess = { uris ->
                                 viewModel.installConfirm = false
@@ -173,6 +174,7 @@ fun NewViewScreen(
                             onFailure = { err ->
                                 viewModel.installConfirm = false
                                 Timber.e(err)
+                                android.widget.Toast.makeText(context, err.message ?: "Download failed", android.widget.Toast.LENGTH_LONG).show()
                             },
                         )
                     }
@@ -192,6 +194,7 @@ fun NewViewScreen(
             localVersionCode = viewModel.localVersionCode,
             isProviderAlive = viewModel.isProviderAlive,
             getProgress = { viewModel.getProgress(it) },
+            onCancelDownload = { viewModel.cancelDownload(it) },
             onDownload = download,
             isBlacklisted = isBlacklisted,
         )
@@ -271,14 +274,9 @@ fun NewViewScreen(
                             } ?: 0f
 
                         if (progress != 0f) {
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                strokeCap = StrokeCap.Round,
-                                modifier =
-                                    Modifier
-                                        .padding(vertical = 16.dp)
-                                        .height(0.9.dp)
-                                        .fillMaxWidth(),
+                            com.dergoogler.mmrl.ui.component.DownloadProgress(
+                                progress = progress,
+                                onCancel = { viewModel.cancelDownload(lastVersionItem) },
                             )
                         } else {
                             HorizontalDivider(

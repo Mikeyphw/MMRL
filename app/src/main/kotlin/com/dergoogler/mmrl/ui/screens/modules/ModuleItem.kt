@@ -78,6 +78,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ModuleItem(
     progress: Float,
+    onCancelDownload: (() -> Unit)? = null,
     indeterminate: Boolean = false,
     alpha: Float = 1f,
     decoration: TextDecoration = TextDecoration.None,
@@ -310,16 +311,10 @@ fun ModuleItem(
                                 .fillMaxWidth(),
                     )
 
-                progress != 0f ->
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        strokeCap = StrokeCap.Round,
-                        modifier =
-                            Modifier
-                                .padding(top = 8.dp)
-                                .height(1.5.dp)
-                                .fillMaxWidth(),
-                    )
+                progress != 0f -> com.dergoogler.mmrl.ui.component.DownloadProgress(
+                    progress = progress, onCancel = { onCancelDownload?.invoke() },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
 
                 else ->
                     HorizontalDivider(

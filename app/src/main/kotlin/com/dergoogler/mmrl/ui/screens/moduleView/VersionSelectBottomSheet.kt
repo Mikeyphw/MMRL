@@ -43,6 +43,7 @@ fun VersionSelectBottomSheet(
     localVersionCode: Int,
     isProviderAlive: Boolean,
     getProgress: @Composable (VersionItem) -> Float,
+    onCancelDownload: (VersionItem) -> Unit,
     onDownload: (VersionItem, Boolean) -> Unit,
 ) = BottomSheet(onDismissRequest = onClose) {
     LazyColumn(
@@ -64,15 +65,9 @@ fun VersionSelectBottomSheet(
 
             val progress = getProgress(item)
             if (progress != 0f) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    strokeCap = StrokeCap.Round,
-                    modifier =
-                        Modifier
-                            .height(2.dp)
-                            .padding(horizontal = 20.dp)
-                            .ignoreParentPadding(vertical = 2.dp)
-                            .fillMaxWidth(),
+                com.dergoogler.mmrl.ui.component.DownloadProgress(
+                    progress = progress,
+                    onCancel = { onCancelDownload(item) },
                 )
             }
         }

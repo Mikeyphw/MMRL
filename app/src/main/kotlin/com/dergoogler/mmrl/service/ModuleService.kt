@@ -1,169 +1,83 @@
 package com.dergoogler.mmrl.service
 
 import android.app.PendingIntent
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import com.dergoogler.mmrl.R
 import com.dergoogler.mmrl.app.utils.NotificationUtils
-import com.dergoogler.mmrl.database.entity.local.LocalModuleEntity
-import com.dergoogler.mmrl.database.entity.online.OnlineModuleEntity
+import com.dergoogler.mmrl.database.AppDatabase
 import com.dergoogler.mmrl.network.NetworkPolicy
-import kotlinx.coroutines.CancellationException
+import com.dergoogler.mmrl.repository.ModulesRepository
+import com.dergoogler.mmrl.datastore.UserPreferencesRepository
 import com.dergoogler.mmrl.ui.activity.MainActivity
-import dev.dergoogler.mmrl.compat.worker.MMRLLifecycleService
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import timber.log.Timber
-import kotlin.time.Duration.Companion.hours
 
-class ModuleService : MMRLLifecycleService() {
-    override val title = R.string.notification_name_module
-    override val notificationId = NotificationUtils.NOTIFICATION_ID_MODULE
-    override val channelId = NotificationUtils.CHANNEL_ID_MODULE
-    override val groupKey = "MODULE_SERVICE_GROUP_KEY"
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface ModuleRefreshEntryPoint {
+    fun database(): AppDatabase
+    fun modulesRepository(): ModulesRepository
+    fun userPreferencesRepository(): UserPreferencesRepository
+}
 
-    override fun onCreate() {
-        super.onCreate()
-        isActive = true
+class ModuleRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val entry = EntryPointAccessors.fromApplication(applicationContext, ModuleRefreshEntryPoint::class.java)
+        if (!entry.userPreferencesRepository().data.first().moduleServiceEnabled) return@withContext Result.success()
+        val failures = entry.modulesRepository().getRepoAll(onlyEnable = true).count { it.isFailure }
+        val database = entry.database()
+        val candidates = database.repoDao().getAll().filter { it.enable && it.isCompatible }
+            .flatMap { database.onlineDao().getAllByUrl(it.url) }
+            .groupBy { it.id }.mapValues { (_, rows) -> rows.maxByOrNull { it.versionCode } }
+        val pending = PendingIntent.getActivity(applicationContext, 0, Intent(applicationContext, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        for (local in database.localDao().getAll()) {
+            val newest = candidates[local.id] ?: continue
+            if (newest.versionCode <= local.versionCode) continue
+            val notification = NotificationCompat.Builder(applicationContext, NotificationUtils.CHANNEL_ID_MODULE)
+                .setSmallIcon(R.drawable.file_3d)
+                .setContentTitle(applicationContext.getString(R.string.has_a_new_update, local.name))
+                .setContentText(applicationContext.getString(R.string.update_available_from_to,
+                    local.version, local.versionCode, newest.version, newest.versionCode))
+                .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true).build()
+            runCatching { NotificationManagerCompat.from(applicationContext).notify(local.id.hashCode(), notification) }
+        }
+        when {
+            failures > 0 && runAttemptCount < 2 -> Result.retry()
+            failures > 0 -> Result.failure()
+            else -> Result.success()
+        }
     }
+}
 
-    override fun onDestroy() {
-        super.onDestroy()
-        isActive = false
+/** Preserve the settings entry points; WorkManager owns execution and restores it after reboot. */
+object ModuleService {
+    private const val NAME = "mmrl-module-update-periodic"
+    fun start(context: Context, interval: Long) {
+        val request = PeriodicWorkRequestBuilder<ModuleRefreshWorker>(
+            NetworkPolicy.clampRefreshIntervalHours(interval), TimeUnit.HOURS,
+        ).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
-
-    override fun onStartCommand(
-        intent: Intent?,
-        flags: Int,
-        startId: Int,
-    ): Int {
-        super.onStartCommand(intent, flags, startId)
-
-        if (intent == null) {
-            Timber.w("onStartCommand: intent is null")
-            return START_NOT_STICKY
-        }
-
-        setForeground()
-
-        val interval = NetworkPolicy.clampRefreshIntervalHours(intent.getLongExtra(INTERVAL_KEY, 6L))
-
-        lifecycleScope.launch {
-            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (isActive) {
-                    try {
-                        checkForUpdatesAndNotify()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (e: Exception) {
-                        Timber.e(e, "Update check failed")
-                    }
-
-                    delay(interval.hours)
-                }
-            }
-        }
-
-        return START_STICKY
-    }
-
-    private suspend fun checkForUpdatesAndNotify() =
-        withContext(Dispatchers.IO) {
-            val onlineModules = fetchOnlineModules()
-            val localModules = database.localDao().getAll()
-            val onlineModulesOrderedByNewestMap =
-                onlineModules
-                    .groupBy { it.id }
-                    .mapValues { module -> module.value.sortedByDescending { it.versionCode } }
-
-            localModules.forEach { localModule ->
-                onlineModulesOrderedByNewestMap[localModule.id]?.getOrNull(0)?.let { newestOnlineModule ->
-                    if (isNewerVersion(newestOnlineModule, localModule)) {
-                        sendUpdateNotification(localModule, newestOnlineModule)
-                    }
-                }
-            }
-        }
-
-    private suspend fun fetchOnlineModules(): List<OnlineModuleEntity> =
-        withContext(Dispatchers.IO) {
-            val repos = database.repoDao().getAll().filter { it.enable }
-            repos.forEach { repo ->
-                modulesRepository.getRepo(repo) // Failure keeps the last good catalog in Room.
-            }
-            database.repoDao().getAll().filter { it.enable && it.isCompatible }
-                .flatMap { database.onlineDao().getAllByUrl(it.url) }
-        }
-
-    private fun isNewerVersion(
-        onlineModule: OnlineModuleEntity,
-        localModule: LocalModuleEntity,
-    ): Boolean = onlineModule.versionCode > localModule.versionCode
-
-    private fun sendUpdateNotification(
-        localModule: LocalModuleEntity,
-        onlineModule: OnlineModuleEntity,
-    ) {
-        val intent = Intent(applicationContext, MainActivity::class.java)
-        val pendingIntent =
-            PendingIntent.getActivity(
-                applicationContext,
-                0,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-
-        pushNotification(
-            id = localModule.id.hashCode(),
-            icon = R.drawable.file_3d,
-            title = applicationContext.getString(R.string.has_a_new_update, localModule.name),
-            message =
-                applicationContext.getString(
-                    R.string.update_available_from_to,
-                    localModule.version,
-                    localModule.versionCode,
-                    onlineModule.version,
-                    onlineModule.versionCode,
-                ),
-            pendingIntent = pendingIntent,
-        )
-    }
-
-    companion object {
-        var isActive by mutableStateOf(false)
-            private set
-        private const val INTERVAL_KEY = "INTERVAL"
-
-        fun start(
-            context: Context,
-            interval: Long,
-        ) {
-            val intent =
-                Intent().apply {
-                    component =
-                        ComponentName(
-                            context.packageName,
-                            ModuleService::class.java.name,
-                        )
-                    putExtra(INTERVAL_KEY, interval)
-                }
-
-            context.startForegroundService(intent)
-        }
-
-        fun stop(context: Context) {
-            val intent = Intent(context, ModuleService::class.java)
-            context.stopService(intent)
-        }
+    fun stop(context: Context) {
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(NAME)
     }
 }

@@ -42,14 +42,17 @@ class InstallActivity : TerminalActivity() {
 
         Log.d(TAG, "InstallActivity onCreate: $uris")
 
-        val confirm = intent.getBooleanExtra("confirm", true)
+        // The exported ZIP handler must never honor an external request to bypass confirmation.
+        val confirm = intent.getBooleanExtra("confirm", true) || intent.getStringExtra("internalLaunch") != internalLaunchToken
 
         if (uris.isNullOrEmpty()) {
             finish()
             return
         }
 
-        if (!confirm) {
+        if (savedInstanceState?.getBoolean("operationStarted") == true) viewModel.restoreInterrupted()
+        if (viewModel.operationStarted) confirmDialog = false
+        if (!confirm && !viewModel.operationStarted) {
             initModule(uris.toList())
         }
 
@@ -73,26 +76,23 @@ class InstallActivity : TerminalActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("operationStarted", viewModel.operationStarted)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
-        Timber.d("InstallActivity onDestroy")
-        tmpDir.deleteRecursively()
-        viewModel.destroy()
+        if (isFinishing) viewModel.cancelOperation()
         super.onDestroy()
     }
 
     private fun initModule(uris: List<Uri>) {
-        val job =
-            lifecycleScope.launch {
-                viewModel.installModules(
-                    uris = uris,
-                )
-            }
-
-        terminalJob = job
+        viewModel.launchOperation { viewModel.installModules(uris = uris) }
     }
 
     companion object {
         private const val TAG = "InstallActivity"
+        private val internalLaunchToken = java.util.UUID.randomUUID().toString()
 
         fun start(
             context: Context,
@@ -103,6 +103,7 @@ class InstallActivity : TerminalActivity() {
                 Intent(context, InstallActivity::class.java)
                     .apply {
                         putExtra("confirm", confirm)
+                        putExtra("internalLaunch", internalLaunchToken)
                         putParcelableArrayListExtra("uris", ArrayList(uri))
                     }
 

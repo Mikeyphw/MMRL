@@ -119,15 +119,9 @@
         <activity
             android:name="${__packageName__}.ui.activity.terminal.action.ActionActivity"
             android:excludeFromRecents="true"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/action_activity"
-            android:taskAffinity="${applicationId}.ACTION">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
+            android:taskAffinity="${applicationId}.ACTION" />
 
         <activity
             android:name="${__packageName__}.ui.activity.CrashHandlerActivity"
@@ -140,16 +134,12 @@
         </activity>
 
         <service
-            android:name="${__packageName__}.service.DownloadService"
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
 
-
-        <service
-            android:name="${__packageName__}.service.ModuleService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
 
         <service
             android:name="${__packageName__}.service.ProviderService"

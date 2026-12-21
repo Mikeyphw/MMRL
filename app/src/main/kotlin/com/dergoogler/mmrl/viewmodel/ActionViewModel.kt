@@ -69,7 +69,13 @@ constructor(
 
     suspend fun runAction(modId: ModId) =
         withContext(Dispatchers.IO) {
-            val module = localModule(modId.toString())
+            if (!platformReadyDeferred.await() || !PlatformManager.isAlive) {
+                event = Event.FAILED
+                log("Root platform unavailable")
+                return@withContext
+            }
+            require(com.dergoogler.mmrl.model.ModuleIdentity.isSafeId(modId.id) && modId.baseDir == ModId.ADB_DIR) { "Invalid module identity" }
+            val module = PlatformManager.moduleManager.getModuleById(modId)
             val userPreferences = userPreferencesRepository.data.first()
             event = Event.LOADING
 
@@ -138,7 +144,16 @@ constructor(
                 }
 
             val emu = emulatorReady.await()
-            val result = emu.newSuperUserPty(command, env)
+            com.dergoogler.mmrl.operation.ActiveModuleOperations.begin(context, modId.id, "action")
+            var known = false
+            val result = try {
+                emu.newSuperUserPty(command, env).also { known = it.isSuccess }
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    com.dergoogler.mmrl.operation.ActiveModuleOperations.end(context, modId.id, known)
+                    runCatching { modulesRepository.getLocalAll() }.onFailure { Timber.w(it, "Action reconciliation deferred") }
+                }
+            }
             val success = result.isSuccess
             if (success) {
                 return@withContext true

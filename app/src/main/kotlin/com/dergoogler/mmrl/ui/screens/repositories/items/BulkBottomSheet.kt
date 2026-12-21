@@ -87,19 +87,13 @@ fun BulkBottomSheet(
                     removeBulkModule = bulkInstallViewModel::removeBulkModule,
                 )
 
-                val progress = bulkInstallViewModel.getProgress(module.versionItem)
+                val progress = bulkInstallViewModel.getProgress(module.versionItem, module.id)
                 if (progress != 0f) {
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        strokeCap = StrokeCap.Round,
-                        modifier =
-                            Modifier
-                                .height(2.dp)
-                                .padding(horizontal = 20.dp)
-                                .ignoreParentPadding(vertical = 2.dp)
-                                .fillMaxWidth(),
-                    )
-                }
+                com.dergoogler.mmrl.ui.component.DownloadProgress(
+                    progress = progress,
+                    onCancel = { com.dergoogler.mmrl.service.DownloadService.cancelByKey(com.dergoogler.mmrl.service.DownloadService.key(module.versionItem, module.id)) },
+                )
+            }
             }
         }
     }

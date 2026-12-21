@@ -33,8 +33,10 @@ abstract class BaseModuleManager : IModuleManager.Stub() {
 
     override fun getModules() =
         ExtFile(ModId.ADB_DIR, ModId.MODULES_DIR)
-            .listFiles()
-            .orEmpty()
+            .let { directory ->
+                if (!directory.exists()) emptyArray()
+                else checkNotNull(directory.listFiles()) { "Cannot read module inventory" }
+            }
             .mapNotNull { dir ->
                 val id = ModId(dir.name)
                 id.readProps?.toModule()
@@ -43,15 +45,11 @@ abstract class BaseModuleManager : IModuleManager.Stub() {
     override fun getModuleById(id: ModId): LocalModule? = id.readProps?.toModule()
 
     override fun getModuleInfo(zipPath: String): LocalModule? {
-        val zipFile = ZipFile.Builder().setFile(zipPath).get()
-        val entry = zipFile.getEntry(ModId.PROP_FILE) ?: return null
-
-        return zipFile.getInputStream(entry).use {
-            it
-                .bufferedReader()
-                .readText()
-                .let(::readProps)
-                .toModule()
+        return ZipFile.Builder().setFile(zipPath).get().use { zipFile ->
+            val entry = zipFile.getEntry(ModId.PROP_FILE) ?: return null
+            zipFile.getInputStream(entry).bufferedReader().use { reader ->
+                readProps(reader.readText()).toModule()
+            }
         }
     }
 
