@@ -10,6 +10,8 @@ def validate_sdk_order(text):
     build = text.index(":app:assembleOfficialDebug")
     if not setup < install < build:
         raise ValueError("Android SDK setup must precede installation and build")
+    if "packages: platform-tools" not in text[setup:install]:
+        raise ValueError("setup action must override obsolete default tools package")
     for package in ("platforms;android-36", "build-tools;36.0.0", "platform-tools",
                     "ndk;29.0.14206865", "cmake;3.22.1"):
         if package not in text[install:build]:
@@ -26,6 +28,10 @@ class AndroidCI(unittest.TestCase):
     def test_removed_setup_is_rejected(self):
         with self.assertRaises(ValueError):
             validate_sdk_order(WORKFLOW.read_text().replace("uses: android-actions/setup-android@v3", "uses: absent"))
+
+    def test_obsolete_default_setup_packages_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "obsolete default tools"):
+            validate_sdk_order(WORKFLOW.read_text().replace("packages: platform-tools", "packages: tools platform-tools"))
 
     def test_missing_sdk_package_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "missing pinned SDK package"):
