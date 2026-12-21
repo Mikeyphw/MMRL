@@ -32,10 +32,10 @@ index 3c1780ee404a76be4dfa3b5c31bc5d64d073daa2..a6536faca8290cb9e738472717b464f8
  An app for managing, sharing, and exploring Magisk modules across repositories.
  
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/App.kt b/app/src/main/kotlin/com/dergoogler/mmrl/App.kt
-index bef8e5b71190a14c881088a81135f71d8f39d6cc..7b386ba5eca1b50d7de5ff818483ea8c2656b6f1 100644
+index bef8e5b71190a14c881088a81135f71d8f39d6cc..e4120bcce5c72a76eb937f47b323b236696da034 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/App.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/App.kt
-@@ -8,6 +8,15 @@ import com.dergoogler.mmrl.platform.PlatformManager
+@@ -8,6 +8,16 @@ import com.dergoogler.mmrl.platform.PlatformManager
  import com.toxicbakery.logging.Arbor
  import com.toxicbakery.logging.LogCatSeedling
  import dagger.hilt.android.HiltAndroidApp
@@ -47,20 +47,39 @@ index bef8e5b71190a14c881088a81135f71d8f39d6cc..7b386ba5eca1b50d7de5ff818483ea8c
 +import kotlinx.coroutines.SupervisorJob
 +import kotlinx.coroutines.launch
 +import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.flow.collect
 +import timber.log.Timber
  
  @HiltAndroidApp
  class App : Application() {
-@@ -23,6 +32,16 @@ class App : Application() {
+@@ -23,6 +33,34 @@ class App : Application() {
  
          NotificationUtils.init(this)
          NetworkUtils.setCacheDir(cacheDir)
++        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
++            PlatformManager.isAliveFlow.collect { alive ->
++                if (alive) try {
++                    EntryPointAccessors.fromApplication(this@App, RepositoryRefreshEntryPoint::class.java).modulesRepository().getLocalAll()
++                } catch (error: Exception) {
++                    Timber.w(error, "Module operation reconciliation deferred")
++                }
++            }
++        }
++        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
++            try {
++                com.dergoogler.mmrl.service.DownloadService.reconcile(this@App)
++            } catch (error: Exception) {
++                Timber.w(error, "Download reconciliation deferred")
++            }
++        }
 +        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
 +            try {
 +                val preferences = EntryPointAccessors.fromApplication(this@App, RepositoryRefreshEntryPoint::class.java)
 +                    .userPreferencesRepository().data.first()
 +                if (preferences.repositoryServiceEnabled) RepositoryService.start(this@App, preferences.autoUpdateReposInterval)
 +                else RepositoryService.stop(this@App)
++                if (preferences.moduleServiceEnabled) com.dergoogler.mmrl.service.ModuleService.start(this@App, preferences.checkModuleUpdatesInterval)
++                else com.dergoogler.mmrl.service.ModuleService.stop(this@App)
 +            } catch (error: Exception) {
 +                Timber.e(error, "Unable to restore repository refresh schedule")
 +            }
@@ -592,7 +611,7 @@ index b67d765ea6032ec055ea45b32f18a7b1c90cf544..3edab2d63ca67c763820301d2046741f
          Result.failure(e)
      }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt b/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt
-index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..3653a0f39bc15503205161dad22d8b5b7869c8e1 100644
+index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..d839abb4d83987df73cd03b8e32b4483ef5ccb90 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt
 @@ -1,5 +1,7 @@
@@ -619,7 +638,20 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..3653a0f39bc15503205161dad22d8b5b
          private val repoDao: RepoDao,
          private val onlineDao: OnlineDao,
          private val versionDao: VersionDao,
-@@ -139,49 +143,13 @@ class LocalRepository
+@@ -85,6 +89,12 @@ class LocalRepository
+                 localDao.insert(list.map { LocalModuleEntity(it) })
+             }
+ 
++        suspend fun replaceLocalInventory(modules: List<LocalModule>) = database.withTransaction {
++            localDao.deleteAll()
++            localDao.insert(modules.map { LocalModuleEntity(it) })
++            clearUpdatableTag(modules.map { it.id.id })
++        }
++
+         suspend fun deleteLocalAll() =
+             withContext(Dispatchers.IO) {
+                 localDao.deleteAll()
+@@ -139,49 +149,13 @@ class LocalRepository
  
          fun getOnlineAllAsFlow(duplicates: Boolean = false) =
              joinDao.getOnlineAllAsFlow().map { list ->
@@ -672,7 +704,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..3653a0f39bc15503205161dad22d8b5b
              }
  
          suspend fun getOnlineByIdAndUrl(
-@@ -193,7 +161,7 @@ class LocalRepository
+@@ -193,7 +167,7 @@ class LocalRepository
  
          suspend fun getOnlineAllById(id: String) =
              withContext(Dispatchers.IO) {
@@ -681,7 +713,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..3653a0f39bc15503205161dad22d8b5b
              }
  
          suspend fun getOnlineAllByUrl(url: String) =
-@@ -205,10 +173,29 @@ class LocalRepository
+@@ -205,10 +179,29 @@ class LocalRepository
              id: String,
              repoUrl: String,
          ) = withContext(Dispatchers.IO) {
@@ -713,7 +745,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..3653a0f39bc15503205161dad22d8b5b
              list: List<OnlineModule>,
              repoUrl: String,
          ) = withContext(Dispatchers.IO) {
-@@ -236,7 +223,7 @@ class LocalRepository
+@@ -236,7 +229,7 @@ class LocalRepository
              )
          }
  
@@ -723,7 +755,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..3653a0f39bc15503205161dad22d8b5b
                  versionDao.deleteByUrl(repoUrl)
                  onlineDao.deleteByUrl(repoUrl)
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt b/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
-index f81edcdbf8a68be3b467385a82bfad7fd05db025..f47bb6877571a5804af55a6e0cbc805ab51b1363 100644
+index f81edcdbf8a68be3b467385a82bfad7fd05db025..d23d2e180b8e930cdb8b00596013169ac45e7ffe 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
 @@ -1,11 +1,17 @@
@@ -745,19 +777,31 @@ index f81edcdbf8a68be3b467385a82bfad7fd05db025..f47bb6877571a5804af55a6e0cbc805a
  import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.withContext
  import timber.log.Timber
-@@ -17,7 +23,11 @@ class ModulesRepository
+@@ -17,13 +23,19 @@ class ModulesRepository
      @Inject
      constructor(
          private val localRepository: LocalRepository,
-+        @ApplicationContext context: Context,
++        @ApplicationContext private val context: Context,
      ) {
 +        private val githubTokenStore = GitHubTokenStore(context)
 +        private val refreshMutex = Mutex()
++        private val inventoryMutex = Mutex()
 +
          suspend fun getLocalAll() =
              withContext(Dispatchers.IO) {
-                 with(PlatformManager.moduleManager.modules) {
-@@ -42,20 +52,20 @@ class ModulesRepository
+-                with(PlatformManager.moduleManager.modules) {
+-                    localRepository.deleteLocalAll()
+-                    localRepository.insertLocal(this)
+-                    localRepository.clearUpdatableTag(map { it.id.id })
++                inventoryMutex.withLock {
++                    check(PlatformManager.isAlive) { "Root inventory unavailable" }
++                    val modules = PlatformManager.moduleManager.modules
++                    localRepository.replaceLocalInventory(modules)
++                    com.dergoogler.mmrl.operation.ActiveModuleOperations.reconcile(context, modules)
+                 }
+             }
+ 
+@@ -42,20 +54,20 @@ class ModulesRepository
                      getRepo(it)
                  }
  
@@ -792,225 +836,573 @@ index f81edcdbf8a68be3b467385a82bfad7fd05db025..f47bb6877571a5804af55a6e0cbc805a
              }
  
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/service/DownloadService.kt b/app/src/main/kotlin/com/dergoogler/mmrl/service/DownloadService.kt
-index 0b9c484335599627ada89a347f351a0bcecdef4f..1d11c807ea92642c112ba316b253d9033d7837ec 100644
+index 0b9c484335599627ada89a347f351a0bcecdef4f..3232d3b2fd3c3e6985c4d44153f4172e1c76e1cb 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/service/DownloadService.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/service/DownloadService.kt
-@@ -4,6 +4,10 @@ import android.Manifest
- import android.annotation.SuppressLint
- import android.app.Notification
+@@ -1,305 +1,130 @@
+ package com.dergoogler.mmrl.service
+ 
+ import android.Manifest
+-import android.annotation.SuppressLint
+-import android.app.Notification
  import android.content.Context
-+import android.content.ContentValues
-+import android.provider.MediaStore
-+import android.os.Environment
-+import java.nio.file.Files
- import android.content.Intent
+-import android.content.Intent
++import android.net.Uri
  import android.os.Build
- import android.os.Parcelable
-@@ -16,7 +20,14 @@ import com.dergoogler.mmrl.R
+-import android.os.Parcelable
+-import androidx.core.app.NotificationCompat
+-import androidx.core.app.NotificationManagerCompat
+-import androidx.core.app.ServiceCompat
+-import androidx.lifecycle.LifecycleService
+-import androidx.lifecycle.lifecycleScope
+-import com.dergoogler.mmrl.R
++import androidx.core.net.toUri
++import androidx.work.BackoffPolicy
++import androidx.work.Constraints
++import androidx.work.Data
++import androidx.work.ExistingWorkPolicy
++import androidx.work.NetworkType
++import androidx.work.OneTimeWorkRequestBuilder
++import androidx.work.WorkInfo
++import androidx.work.WorkManager
++import androidx.work.workDataOf
++import com.dergoogler.mmrl.App
  import com.dergoogler.mmrl.app.Const
- import com.dergoogler.mmrl.app.utils.NotificationUtils
- import com.dergoogler.mmrl.compat.MediaStoreCompat.createDownloadUri
+-import com.dergoogler.mmrl.app.utils.NotificationUtils
+-import com.dergoogler.mmrl.compat.MediaStoreCompat.createDownloadUri
 -import com.dergoogler.mmrl.compat.NetworkCompat
-+import com.dergoogler.mmrl.network.NetworkUtils
-+import com.dergoogler.mmrl.github.GitHubTokenStore
-+import com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy
-+import com.dergoogler.mmrl.github.GitHubSourceSpec
-+import com.dergoogler.mmrl.github.GitHubArtifactStrategy
-+import com.dergoogler.mmrl.model.ModuleIdentity
-+import kotlinx.coroutines.CancellationException
-+import kotlinx.coroutines.withContext
  import com.dergoogler.mmrl.compat.PermissionCompat
- import com.dergoogler.mmrl.datastore.UserPreferencesRepository
- import com.dergoogler.mmrl.ext.parcelable
-@@ -91,6 +102,21 @@ class DownloadService : LifecycleService() {
-             val downloadPath = userPreferences.downloadPath
-             val file = File(downloadPath, item.filename)
- 
-+            val githubSource = runCatching { GitHubSourceSpec.fromSourceUrl(item.sourceUrl) }.getOrNull()
-+            val githubArtifact = GitHubArtifactArchivePolicy.isActionsArtifactArchive(item.url)
-+            val githubDownload = githubSource != null || githubArtifact ||
-+                item.sourceProvenance?.startsWith("mode=") == true
-+            if (githubDownload && (item.filename != file.name || file.name in setOf(".", "..") ||
-+                    !file.canonicalFile.toPath().startsWith(Const.PUBLIC_DOWNLOADS.canonicalFile.toPath()) ||
-+                    tasks.any { it.filename == item.filename })) {
-+                listeners[item]?.onFailure(IllegalArgumentException("Unsafe or busy download destination"))
-+                return@launch
-+            }
-+            if (file.exists() && githubDownload) {
-+                // Never reuse an unqualified existing file for a GitHub source.
-+                listeners[item]?.onFailure(IllegalStateException("A file already exists at the download destination; choose a different name or remove it first"))
-+                return@launch
-+            }
-             if (file.exists()) {
-                 Timber.d("File already exists: ${file.absolutePath}")
-                 listeners[item]?.onFileExists()
-@@ -123,6 +149,47 @@ class DownloadService : LifecycleService() {
-                     }
-                 }
- 
-+            if (githubDownload) {
-+                tasks.add(item)
-+                try {
-+                    val token = GitHubTokenStore(this@DownloadService).getToken()
-+                    val temporary = withContext(Dispatchers.IO) {
-+                        java.nio.file.Files.createTempDirectory(cacheDir.toPath(), "github-download-").toFile()
-+                    }
-+                    try {
-+                        val archive = File(temporary, "download.zip")
-+                        NetworkUtils.downloader(item.url, archive.outputStream(), listener::getProgress, token).getOrThrow()
-+                        val prepared = withContext(Dispatchers.IO) {
-+                            if (githubArtifact) GitHubArtifactArchivePolicy.materializeModuleZip(
-+                                archive, temporary, "module", forcedStrategy = githubSource?.artifactStrategy ?: GitHubArtifactStrategy.AUTO,
-+                            ).file else {
-+                                GitHubArtifactArchivePolicy.validateModuleZip(archive)
-+                                archive
-+                            }
-+                        }
-+                        withContext(Dispatchers.IO) {
-+                            item.expectedModuleId?.let { expected ->
-+                                val actual = GitHubArtifactArchivePolicy.moduleProperties(prepared)["id"]
-+                                require(actual != null && ModuleIdentity.isSafeId(actual) && ModuleIdentity.matches(actual, expected)) {
-+                                    "Downloaded ZIP does not match the selected module identity"
-+                                }
-+                            }
-+                            publishVerifiedGitHubZip(prepared, file)
+-import com.dergoogler.mmrl.datastore.UserPreferencesRepository
+-import com.dergoogler.mmrl.ext.parcelable
+-import dagger.hilt.android.AndroidEntryPoint
+-import dev.dergoogler.mmrl.compat.BuildCompat
++import com.dergoogler.mmrl.model.online.VersionItem
++import com.dergoogler.mmrl.network.NetworkPolicy
++import java.io.IOException
++import java.util.UUID
++import java.util.concurrent.TimeUnit
+ import kotlinx.coroutines.Dispatchers
+-import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.Flow
+-import kotlinx.coroutines.flow.MutableStateFlow
+-import kotlinx.coroutines.flow.drop
+-import kotlinx.coroutines.flow.filter
++import kotlinx.coroutines.flow.filterNotNull
+ import kotlinx.coroutines.flow.first
+-import kotlinx.coroutines.flow.flowOn
+-import kotlinx.coroutines.flow.launchIn
+ import kotlinx.coroutines.flow.map
+-import kotlinx.coroutines.flow.onEach
+-import kotlinx.coroutines.flow.sample
+-import kotlinx.coroutines.isActive
+-import kotlinx.coroutines.launch
+-import kotlinx.parcelize.Parcelize
+-import timber.log.Timber
+-import java.io.File
+-import javax.inject.Inject
+-
+-@AndroidEntryPoint
+-class DownloadService : LifecycleService() {
+-    @Inject lateinit var userPreferencesRepository: UserPreferencesRepository
+-
+-    private val tasks = mutableListOf<TaskItem>()
+-
+-    init {
+-        lifecycleScope.launch {
+-            while (isActive) {
+-                delay(10_000L)
+-                if (tasks.isEmpty()) stopSelf()
+-            }
+-        }
+-
+-        progressFlow
+-            .drop(1)
+-            .sample(500)
+-            .flowOn(Dispatchers.IO)
+-            .onEach { (item, progress) ->
+-                if (progress != 0f) {
+-                    onProgressChanged(item, progress)
++import kotlinx.coroutines.suspendCancellableCoroutine
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.withContext
++import kotlin.coroutines.resume
 +
-+                        }
-+                        listener.onSuccess()
-+                    } finally {
-+                        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { temporary.deleteRecursively() }
-+                    }
-+                } catch (cancelled: CancellationException) {
-+                    tasks.remove(item)
-+                    throw cancelled
-+                } catch (error: Exception) {
-+                    listener.onFailure(error)
-+                }
-+                return@launch
-+            }
-+
-             val output =
-                 try {
-                     val uri =
-@@ -137,8 +204,8 @@ class DownloadService : LifecycleService() {
-                 }
- 
-             tasks.add(item)
--            NetworkCompat
--                .download(
-+            NetworkUtils
-+                .downloader(
-                     url = item.url,
-                     output = output,
-                     onProgress = listener::getProgress,
-@@ -151,6 +218,52 @@ class DownloadService : LifecycleService() {
-         return super.onStartCommand(intent, flags, startId)
-     }
- 
-+    /** A new GitHub module appears at the requested path only after verified content is copied. */
-+    private fun publishVerifiedGitHubZip(prepared: File, file: File) {
-+        check(!file.exists()) { "Download destination already exists" }
-+        if (Build.VERSION.SDK_INT >= 29) {
-+            val relative = Environment.DIRECTORY_DOWNLOADS + "/" +
-+                file.parentFile!!.toRelativeString(Const.PUBLIC_DOWNLOADS).trim('/').let { if (it.isEmpty()) "" else "$it/" }
-+            val values = ContentValues().apply {
-+                put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-+                put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
-+                put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
-+                put(MediaStore.MediaColumns.IS_PENDING, 1)
-+            }
-+            val uri = checkNotNull(contentResolver.insert(
-+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values,
-+            )) { "Cannot create pending download" }
-+            try {
-+                checkNotNull(contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)).use { cursor ->
-+                    check(cursor.moveToFirst() && cursor.getString(0) == file.name && cursor.getString(1) == relative) {
-+                        "Download destination collision"
-+                    }
-+                }
-+                checkNotNull(contentResolver.openOutputStream(uri, "w")).use { output ->
-+                    prepared.inputStream().use { it.copyTo(output) }
-+                }
-+                check(contentResolver.update(uri, ContentValues().apply {
-+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-+                }, null, null) == 1) { "Cannot publish download" }
-+            } catch (error: Throwable) {
-+                contentResolver.delete(uri, null, null)
-+                throw error
-+            }
-+        } else {
-+            val parent = checkNotNull(file.parentFile)
-+            check(parent.isDirectory || parent.mkdirs()) { "Cannot create download directory" }
-+            val holding = Files.createTempFile(parent.toPath(), ".mmrl-", ".tmp")
-+            try {
-+                holding.toFile().outputStream().use { output ->
-+                    prepared.inputStream().use { it.copyTo(output) }
-+                }
-+                Files.move(holding, file.toPath())
-+            } finally {
-+                Files.deleteIfExists(holding)
-+            }
-+        }
-+    }
-+
-     private fun onProgressChanged(
-         item: TaskItem,
-         progress: Float,
-@@ -162,7 +275,7 @@ class DownloadService : LifecycleService() {
-                 .setSilent(true)
-                 .setOngoing(true)
-                 .setGroup(GROUP_KEY)
--                .setProgress(100, (progress * 100).toInt(), false)
-+                .setProgress(100, (progress.coerceIn(0f, 1f) * 100).toInt(), progress < 0f)
-                 .build()
- 
-         notify(item.key, notification)
-@@ -240,6 +353,9 @@ class DownloadService : LifecycleService() {
-         val filename: String,
-         val title: String?,
-         val desc: String?,
++/** API for module downloads. WorkManager owns durable requests, not an Activity or service instance. */
++object DownloadService {
++    data class TaskItem(
++        val key: String,
++        val url: String,
++        val filename: String,
++        val title: String?,
++        val desc: String?,
 +        val sourceUrl: String? = null,
 +        val sourceProvenance: String? = null,
 +        val expectedModuleId: String? = null,
-     ) : Parcelable {
-         companion object {
-             fun empty() =
++    )
++
++    private val enqueueLock = Mutex()
++    private fun tag(key: String) = "mmrl-download:$key"
++
++    fun key(item: VersionItem?, moduleId: String): String = if (item == null) "none" else DownloadPolicy.identity(
++        moduleId, item.repoUrl, item.zipUrl, item.version, item.versionCode.toString(), item.timestamp.toString(),
++        item.sourceProvenance, item.size?.toString(),
++    )
++
++    suspend fun ensurePermission(context: Context) {
++        if (Build.VERSION.SDK_INT >= 29) return
++        val permissions = listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)
++        val granted = suspendCancellableCoroutine { continuation ->
++            try {
++                PermissionCompat.requestPermissions(context, permissions) {
++                    if (continuation.isActive) continuation.resume(it.allGranted)
+                 }
+-            }.launchIn(lifecycleScope)
+-    }
+-
+-    override fun onCreate() {
+-        Timber.d("onCreate")
+-        super.onCreate()
+-
+-        setForeground()
+-    }
+-
+-    override fun onDestroy() {
+-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+-
+-        Timber.d("onDestroy")
+-        super.onDestroy()
+-    }
+-
+-    override fun onStartCommand(
+-        intent: Intent?,
+-        flags: Int,
+-        startId: Int,
+-    ): Int {
+-        lifecycleScope.launch {
+-            val item = intent?.taskItemOrNull ?: return@launch
+-            val userPreferences = userPreferencesRepository.data.first()
+-            val downloadPath = userPreferences.downloadPath
+-            val file = File(downloadPath, item.filename)
+-
+-            if (file.exists()) {
+-                Timber.d("File already exists: ${file.absolutePath}")
+-                listeners[item]?.onFileExists()
+-                listeners[item]?.onSuccess()
+-                return@launch
++            } catch (error: Exception) {
++                if (continuation.isActive) continuation.resume(false)
+             }
+-
+-            val listener =
+-                object : IDownloadListener {
+-                    override fun getProgress(value: Float) {
+-                        listeners[item]?.getProgress(value)
+-                        progressFlow.value = item to value
+-                    }
+-
+-                    override fun onSuccess() {
+-                        listeners[item]?.onSuccess()
+-                        progressFlow.value = item to 0f
+-
+-                        onDownloadSucceeded(item)
+-                        tasks.remove(item)
+-                    }
+-
+-                    override fun onFailure(e: Throwable) {
+-                        listeners[item]?.onFailure(e)
+-                        progressFlow.value = item to 0f
+-
+-                        Timber.e(e)
+-                        onDownloadFailed(item, e.message)
+-                        tasks.remove(item)
+-                    }
+-                }
+-
+-            val output =
+-                try {
+-                    val uri =
+-                        createDownloadUri(
+-                            path = file.toRelativeString(Const.PUBLIC_DOWNLOADS),
+-                            mimeType = "android/zip",
+-                        )
+-                    checkNotNull(contentResolver.openOutputStream(uri))
+-                } catch (e: Throwable) {
+-                    listener.onFailure(e)
+-                    return@launch
+-                }
+-
+-            tasks.add(item)
+-            NetworkCompat
+-                .download(
+-                    url = item.url,
+-                    output = output,
+-                    onProgress = listener::getProgress,
+-                ).onSuccess {
+-                    listener.onSuccess()
+-                }.onFailure {
+-                    listener.onFailure(it)
+-                }
+         }
+-        return super.onStartCommand(intent, flags, startId)
++        check(granted) { "Storage permission required to download modules" }
+     }
+ 
+-    private fun onProgressChanged(
+-        item: TaskItem,
+-        progress: Float,
+-    ) {
+-        val notification =
+-            baseNotificationBuilder()
+-                .setContentTitle(item.title)
+-                .setSubText(item.desc)
+-                .setSilent(true)
+-                .setOngoing(true)
+-                .setGroup(GROUP_KEY)
+-                .setProgress(100, (progress * 100).toInt(), false)
+-                .build()
+-
+-        notify(item.key, notification)
+-    }
+-
+-    private fun onDownloadSucceeded(item: TaskItem) {
+-        val notification =
+-            baseNotificationBuilder()
+-                .setContentTitle(item.title)
+-                .setSubText(item.desc)
+-                .setContentText(getString(R.string.message_download_success))
+-                .setSilent(true)
+-                .build()
+-
+-        notify(item.key, notification)
+-    }
+-
+-    private fun onDownloadFailed(
+-        item: TaskItem,
+-        message: String?,
+-    ) {
+-        val notification =
+-            baseNotificationBuilder()
+-                .setContentTitle(item.title)
+-                .setSubText(item.desc)
+-                .setContentText(message ?: getString(R.string.unknown_error))
+-                .build()
+-
+-        notify(item.key, notification)
+-    }
+-
+-    private fun setForeground() {
+-        val notification =
+-            baseNotificationBuilder()
+-                .setContentTitle(getString(R.string.notification_name_download))
+-                .setSilent(true)
+-                .setOngoing(true)
+-                .setGroup(GROUP_KEY)
+-                .setGroupSummary(true)
+-                .build()
+-
+-        startForeground(NotificationUtils.NOTIFICATION_ID_DOWNLOAD, notification)
+-    }
+-
+-    private fun baseNotificationBuilder() =
+-        NotificationCompat
+-            .Builder(this, NotificationUtils.CHANNEL_ID_DOWNLOAD)
+-            .setSmallIcon(R.drawable.launcher_outline)
+-
+-    @SuppressLint("MissingPermission")
+-    private fun notify(
+-        id: Int,
+-        notification: Notification,
+-    ) {
+-        val granted =
+-            if (BuildCompat.atLeastT) {
+-                PermissionCompat
+-                    .checkPermissions(
+-                        this,
+-                        listOf(Manifest.permission.POST_NOTIFICATIONS),
+-                    ).allGranted
+-            } else {
+-                true
++    /** Submit/join one immutable request, and return the actual URI only after durable publication. */
++    suspend fun download(context: Context, task: TaskItem, configuredPath: String): Uri {
++        val manager = WorkManager.getInstance(context.applicationContext)
++        val id = withContext(Dispatchers.IO) {
++            require(NetworkPolicy.isHttpsUrl(task.url)) { "Download requires a safe HTTPS URL" }
++            val target = DownloadPolicy.destination(configuredPath, task.filename, Const.PUBLIC_DOWNLOADS)
++            val identity = DownloadPolicy.identity(target.path, task.key, task.url, task.sourceUrl,
++                task.sourceProvenance, task.expectedModuleId)
++            enqueueLock.withLock {
++                val name = "mmrl-download-request:$identity"
++                // Repeated taps join the in-flight request instead of starting another transfer.
++                val active = manager.getWorkInfosForUniqueWork(name).get().firstOrNull { !it.state.isFinished }
++                if (active != null) return@withLock active.id
++                val request = OneTimeWorkRequestBuilder<DownloadWorker>()
++                    .setInputData(workDataOf(
++                        "url" to task.url, "target" to target.path, "identity" to identity,
++                        "source" to task.sourceUrl, "provenance" to task.sourceProvenance,
++                        "module" to task.expectedModuleId, "title" to task.title, "description" to task.desc,
++                    ))
++                    .addTag(tag(task.key)).addTag(DownloadWorker.TAG)
++                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
++                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
++                    .build()
++                manager.enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, request).result.get()
++                request.id
+             }
+-
+-        NotificationManagerCompat.from(this).apply {
+-            if (granted) notify(id, notification)
+         }
+-    }
+-
+-    @Parcelize
+-    data class TaskItem(
+-        val key: Int,
+-        val url: String,
+-        val filename: String,
+-        val title: String?,
+-        val desc: String?,
+-    ) : Parcelable {
+-        companion object {
+-            fun empty() =
+-                TaskItem(
+-                    key = -1,
+-                    url = "",
+-                    filename = "",
+-                    title = null,
+-                    desc = null,
+-                )
++        val result = manager.getWorkInfoByIdFlow(id).filterNotNull().first { it.state.isFinished }
++        return when (result.state) {
++            WorkInfo.State.SUCCEEDED -> checkNotNull(result.outputData.getString("uri")).toUri()
++            WorkInfo.State.CANCELLED -> throw IOException("Download cancelled")
++            else -> throw IOException(result.outputData.getString("error") ?: "Download failed")
+         }
+     }
+ 
+-    interface IDownloadListener {
+-        fun getProgress(value: Float) {}
+-
+-        fun onFileExists() {}
+-
+-        fun onSuccess() {}
++    fun getProgressByKey(key: String): Flow<Float> =
++        WorkManager.getInstance(App.context).getWorkInfosByTagFlow(tag(key)).map { infos ->
++            val active = infos.filterNot { it.state.isFinished }
++            if (active.isEmpty()) 0f
++            else active.map { it.progress.getFloat("progress", -1f) }.maxOrNull() ?: -1f
++        }
+ 
+-        fun onFailure(e: Throwable) {}
++    fun cancelByKey(key: String) {
++        WorkManager.getInstance(App.context).cancelAllWorkByTag(tag(key))
+     }
+ 
+-    companion object {
+-        private const val GROUP_KEY = "DOWNLOAD_SERVICE_GROUP_KEY"
+-        private const val EXTRA_TASK = "com.dergoogler.mmrl.extra.TASK"
+-        private val Intent.taskItemOrNull: TaskItem? get() = parcelable(EXTRA_TASK)
+-
+-        private val listeners = hashMapOf<TaskItem, IDownloadListener>()
+-        private val progressFlow = MutableStateFlow(TaskItem.empty() to 0f)
+-
+-        fun getProgressByKey(key: Int): Flow<Float> =
+-            progressFlow
+-                .filter { (item, _) ->
+-                    item.key == key
+-                }.map { (_, progress) ->
+-                    progress
+-                }
+-
+-        fun start(
+-            context: Context,
+-            task: TaskItem,
+-            listener: IDownloadListener,
+-        ) {
+-            val permissions = mutableListOf<String>()
+-            if (Build.VERSION.SDK_INT <= 29) {
+-                permissions.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+-            }
+-            if (BuildCompat.atLeastT) {
+-                permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+-            }
+-
+-            PermissionCompat.requestPermissions(context, permissions) { state ->
+-                if (state.allGranted) {
+-                    val intent = Intent(context, DownloadService::class.java)
+-                    intent.putExtra(EXTRA_TASK, task)
+-
+-                    listeners[task] = listener
+-                    context.startService(intent)
+-                }
++    /** Only clean abandoned terminal journals, never a queued/running worker's files. */
++    suspend fun reconcile(context: Context) = withContext(Dispatchers.IO) {
++        val storage = DownloadStorage(context.applicationContext)
++        val manager = WorkManager.getInstance(context.applicationContext)
++        for (id in storage.activeIds()) {
++            if (id in DownloadWorker.active) continue
++            val info = manager.getWorkInfoById(id).get()
++            if (info == null || info.state.isFinished) {
++                if (id !in DownloadWorker.active) runCatching { storage.cleanupTerminal(id) }
++                    .onFailure { timber.log.Timber.w(it, "Download journal reconciliation deferred") }
+             }
+         }
+     }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/service/ModuleService.kt b/app/src/main/kotlin/com/dergoogler/mmrl/service/ModuleService.kt
-index 058e5523bce84737ba892fb0a5ac2a57b9918b99..1f970b88b988691e14ec0248f6a50f3f2f72bc66 100644
+index 058e5523bce84737ba892fb0a5ac2a57b9918b99..33e1bd36f6f939109e1d123e7629be955f3d8be1 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/service/ModuleService.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/service/ModuleService.kt
-@@ -14,8 +14,8 @@ import com.dergoogler.mmrl.R
+@@ -1,178 +1,83 @@
+ package com.dergoogler.mmrl.service
+ 
+ import android.app.PendingIntent
+-import android.content.ComponentName
+ import android.content.Context
+ import android.content.Intent
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
+-import androidx.compose.runtime.setValue
+-import androidx.lifecycle.Lifecycle
+-import androidx.lifecycle.lifecycleScope
+-import androidx.lifecycle.repeatOnLifecycle
++import androidx.core.app.NotificationCompat
++import androidx.core.app.NotificationManagerCompat
++import androidx.work.BackoffPolicy
++import androidx.work.Constraints
++import androidx.work.CoroutineWorker
++import androidx.work.ExistingPeriodicWorkPolicy
++import androidx.work.NetworkType
++import androidx.work.PeriodicWorkRequestBuilder
++import androidx.work.WorkManager
++import androidx.work.WorkerParameters
+ import com.dergoogler.mmrl.R
  import com.dergoogler.mmrl.app.utils.NotificationUtils
- import com.dergoogler.mmrl.database.entity.local.LocalModuleEntity
- import com.dergoogler.mmrl.database.entity.online.OnlineModuleEntity
+-import com.dergoogler.mmrl.database.entity.local.LocalModuleEntity
+-import com.dergoogler.mmrl.database.entity.online.OnlineModuleEntity
 -import com.dergoogler.mmrl.model.online.Blacklist
 -import com.dergoogler.mmrl.stub.IRepoManager
++import com.dergoogler.mmrl.database.AppDatabase
 +import com.dergoogler.mmrl.network.NetworkPolicy
-+import kotlinx.coroutines.CancellationException
++import com.dergoogler.mmrl.repository.ModulesRepository
++import com.dergoogler.mmrl.datastore.UserPreferencesRepository
  import com.dergoogler.mmrl.ui.activity.MainActivity
- import dev.dergoogler.mmrl.compat.worker.MMRLLifecycleService
+-import dev.dergoogler.mmrl.compat.worker.MMRLLifecycleService
++import dagger.hilt.EntryPoint
++import dagger.hilt.InstallIn
++import dagger.hilt.android.EntryPointAccessors
++import dagger.hilt.components.SingletonComponent
++import java.util.concurrent.TimeUnit
  import kotlinx.coroutines.Dispatchers
-@@ -56,13 +56,15 @@ class ModuleService : MMRLLifecycleService() {
+-import kotlinx.coroutines.delay
+-import kotlinx.coroutines.isActive
+-import kotlinx.coroutines.launch
++import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.withContext
+-import timber.log.Timber
+-import kotlin.time.Duration.Companion.hours
  
-         setForeground()
+-class ModuleService : MMRLLifecycleService() {
+-    override val title = R.string.notification_name_module
+-    override val notificationId = NotificationUtils.NOTIFICATION_ID_MODULE
+-    override val channelId = NotificationUtils.CHANNEL_ID_MODULE
+-    override val groupKey = "MODULE_SERVICE_GROUP_KEY"
+-
+-    override fun onCreate() {
+-        super.onCreate()
+-        isActive = true
+-    }
+-
+-    override fun onDestroy() {
+-        super.onDestroy()
+-        isActive = false
+-    }
+-
+-    override fun onStartCommand(
+-        intent: Intent?,
+-        flags: Int,
+-        startId: Int,
+-    ): Int {
+-        super.onStartCommand(intent, flags, startId)
++@EntryPoint
++@InstallIn(SingletonComponent::class)
++interface ModuleRefreshEntryPoint {
++    fun database(): AppDatabase
++    fun modulesRepository(): ModulesRepository
++    fun userPreferencesRepository(): UserPreferencesRepository
++}
  
+-        if (intent == null) {
+-            Timber.w("onStartCommand: intent is null")
+-            return START_NOT_STICKY
++class ModuleRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
++    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
++        val entry = EntryPointAccessors.fromApplication(applicationContext, ModuleRefreshEntryPoint::class.java)
++        if (!entry.userPreferencesRepository().data.first().moduleServiceEnabled) return@withContext Result.success()
++        val failures = entry.modulesRepository().getRepoAll(onlyEnable = true).count { it.isFailure }
++        val database = entry.database()
++        val candidates = database.repoDao().getAll().filter { it.enable && it.isCompatible }
++            .flatMap { database.onlineDao().getAllByUrl(it.url) }
++            .groupBy { it.id }.mapValues { (_, rows) -> rows.maxByOrNull { it.versionCode } }
++        val pending = PendingIntent.getActivity(applicationContext, 0, Intent(applicationContext, MainActivity::class.java),
++            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
++        for (local in database.localDao().getAll()) {
++            val newest = candidates[local.id] ?: continue
++            if (newest.versionCode <= local.versionCode) continue
++            val notification = NotificationCompat.Builder(applicationContext, NotificationUtils.CHANNEL_ID_MODULE)
++                .setSmallIcon(R.drawable.file_3d)
++                .setContentTitle(applicationContext.getString(R.string.has_a_new_update, local.name))
++                .setContentText(applicationContext.getString(R.string.update_available_from_to,
++                    local.version, local.versionCode, newest.version, newest.versionCode))
++                .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true).build()
++            runCatching { NotificationManagerCompat.from(applicationContext).notify(local.id.hashCode(), notification) }
+         }
+-
+-        setForeground()
+-
 -        val interval = intent.getLongExtra(INTERVAL_KEY, 60000)
-+        val interval = NetworkPolicy.clampRefreshIntervalHours(intent.getLongExtra(INTERVAL_KEY, 6L))
+-
+-        lifecycleScope.launch {
+-            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+-                while (isActive) {
+-                    try {
+-                        checkForUpdatesAndNotify()
+-                    } catch (e: Exception) {
+-                        Timber.e(e, "Update check failed")
+-                    }
+-
+-                    delay(interval.hours)
+-                }
+-            }
++        when {
++            failures > 0 && runAttemptCount < 2 -> Result.retry()
++            failures > 0 -> Result.failure()
++            else -> Result.success()
+         }
+-
+-        return START_STICKY
+     }
++}
  
-         lifecycleScope.launch {
-             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                 while (isActive) {
-                     try {
-                         checkForUpdatesAndNotify()
-+                    } catch (cancelled: CancellationException) {
-+                        throw cancelled
-                     } catch (e: Exception) {
-                         Timber.e(e, "Update check failed")
-                     }
-@@ -95,23 +97,12 @@ class ModuleService : MMRLLifecycleService() {
- 
-     private suspend fun fetchOnlineModules(): List<OnlineModuleEntity> =
-         withContext(Dispatchers.IO) {
+-    private suspend fun checkForUpdatesAndNotify() =
+-        withContext(Dispatchers.IO) {
+-            val onlineModules = fetchOnlineModules()
+-            val localModules = database.localDao().getAll()
+-            val onlineModulesOrderedByNewestMap =
+-                onlineModules
+-                    .groupBy { it.id }
+-                    .mapValues { module -> module.value.sortedByDescending { it.versionCode } }
+-
+-            localModules.forEach { localModule ->
+-                onlineModulesOrderedByNewestMap[localModule.id]?.getOrNull(0)?.let { newestOnlineModule ->
+-                    if (isNewerVersion(newestOnlineModule, localModule)) {
+-                        sendUpdateNotification(localModule, newestOnlineModule)
+-                    }
+-                }
+-            }
+-        }
+-
+-    private suspend fun fetchOnlineModules(): List<OnlineModuleEntity> =
+-        withContext(Dispatchers.IO) {
 -            val onlineModules = mutableListOf<OnlineModuleEntity>()
 -            database.repoDao().getAll().forEach { repo ->
 -                val repoManager = IRepoManager.build(repo.url)
@@ -1026,16 +1418,139 @@ index 058e5523bce84737ba892fb0a5ac2a57b9918b99..1f970b88b988691e14ec0248f6a50f3f
 -                } catch (e: Exception) {
 -                    Timber.e(e, "Error while fetching repo: ${repo.url}")
 -                }
-+            val repos = database.repoDao().getAll().filter { it.enable }
-+            repos.forEach { repo ->
-+                modulesRepository.getRepo(repo) // Failure keeps the last good catalog in Room.
-             }
+-            }
 -            onlineModules
-+            database.repoDao().getAll().filter { it.enable && it.isCompatible }
-+                .flatMap { database.onlineDao().getAllByUrl(it.url) }
+-        }
+-
+-    private fun isNewerVersion(
+-        onlineModule: OnlineModuleEntity,
+-        localModule: LocalModuleEntity,
+-    ): Boolean = onlineModule.versionCode > localModule.versionCode
+-
+-    private fun sendUpdateNotification(
+-        localModule: LocalModuleEntity,
+-        onlineModule: OnlineModuleEntity,
+-    ) {
+-        val intent = Intent(applicationContext, MainActivity::class.java)
+-        val pendingIntent =
+-            PendingIntent.getActivity(
+-                applicationContext,
+-                0,
+-                intent,
+-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+-            )
+-
+-        pushNotification(
+-            id = localModule.id.hashCode(),
+-            icon = R.drawable.file_3d,
+-            title = applicationContext.getString(R.string.has_a_new_update, localModule.name),
+-            message =
+-                applicationContext.getString(
+-                    R.string.update_available_from_to,
+-                    localModule.version,
+-                    localModule.versionCode,
+-                    onlineModule.version,
+-                    onlineModule.versionCode,
+-                ),
+-            pendingIntent = pendingIntent,
+-        )
++/** Preserve the settings entry points; WorkManager owns execution and restores it after reboot. */
++object ModuleService {
++    private const val NAME = "mmrl-module-update-periodic"
++    fun start(context: Context, interval: Long) {
++        val request = PeriodicWorkRequestBuilder<ModuleRefreshWorker>(
++            NetworkPolicy.clampRefreshIntervalHours(interval), TimeUnit.HOURS,
++        ).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
++            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
++        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
+     }
+-
+-    companion object {
+-        var isActive by mutableStateOf(false)
+-            private set
+-        private const val INTERVAL_KEY = "INTERVAL"
+-
+-        fun start(
+-            context: Context,
+-            interval: Long,
+-        ) {
+-            val intent =
+-                Intent().apply {
+-                    component =
+-                        ComponentName(
+-                            context.packageName,
+-                            ModuleService::class.java.name,
+-                        )
+-                    putExtra(INTERVAL_KEY, interval)
+-                }
+-
+-            context.startForegroundService(intent)
+-        }
+-
+-        fun stop(context: Context) {
+-            val intent = Intent(context, ModuleService::class.java)
+-            context.stopService(intent)
+-        }
++    fun stop(context: Context) {
++        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(NAME)
+     }
+ }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/service/ProviderService.kt b/app/src/main/kotlin/com/dergoogler/mmrl/service/ProviderService.kt
+index 2f096bba75644075a675a7a4c10fdfea309410e8..a29edd12756a592586320c93a17861f90f2e206f 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/service/ProviderService.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/service/ProviderService.kt
+@@ -17,10 +17,14 @@ import com.dergoogler.mmrl.platform.PLATFORM_KEY
+ import com.dergoogler.mmrl.platform.Platform
+ import com.dergoogler.mmrl.platform.Platform.Companion.getPlatform
+ import com.dergoogler.mmrl.utils.initPlatform
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.flow.first
++import dagger.hilt.android.EntryPointAccessors
+ import kotlinx.coroutines.launch
+ import timber.log.Timber
+ 
+ class ProviderService : LifecycleService() {
++    private var initialization: Job? = null
+     override fun onCreate() {
+         Timber.d("onCreate")
+         super.onCreate()
+@@ -28,6 +32,7 @@ class ProviderService : LifecycleService() {
+     }
+ 
+     override fun onDestroy() {
++        initialization?.cancel()
+         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+         isActive = false
+         Timber.d("onDestroy")
+@@ -41,15 +46,20 @@ class ProviderService : LifecycleService() {
+     ): Int {
+         super.onStartCommand(intent, flags, startId)
+ 
+-        if (intent == null) {
+-            Timber.w("onStartCommand: intent is null")
+-            return START_NOT_STICKY
+-        }
+-
+         setForeground()
+-
+-        lifecycleScope.launch {
+-            isActive = initPlatform(baseContext, intent.getPlatform() ?: return@launch)
++        initialization?.cancel()
++        initialization = lifecycleScope.launch {
++            val platform = intent?.getPlatform() ?: run {
++                val preferences = EntryPointAccessors.fromApplication(applicationContext, RepositoryRefreshEntryPoint::class.java)
++                    .userPreferencesRepository().data.first()
++                if (!preferences.providerServiceEnabled) {
++                    stopSelf(startId)
++                    return@launch
++                }
++                preferences.workingMode.toPlatform()
++            }
++            isActive = initPlatform(baseContext, platform)
++            if (!isActive) stopSelf(startId)
          }
  
-     private fun isNewerVersion(
+         return START_STICKY
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/service/RepositoryService.kt b/app/src/main/kotlin/com/dergoogler/mmrl/service/RepositoryService.kt
 index 7f58b389813c167e2718c9a6e5e0eaa6760ad5e5..8d7e6ec7c8294b5040dca7efb238dde27a32a2e4 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/service/RepositoryService.kt
@@ -1190,6 +1705,183 @@ index 7f58b389813c167e2718c9a6e5e0eaa6760ad5e5..8d7e6ec7c8294b5040dca7efb238dde2
 +    fun start(context: Context, interval: Long) = RepositoryRefreshWorker.schedule(context, interval)
 +    fun stop(context: Context) = RepositoryRefreshWorker.cancel(context)
  }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/TerminalActivity.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/TerminalActivity.kt
+index 808e3702723211498c47688cadc8b68a4c6a5dde..d1769788072ab5535814a106b99a33cdb90d31d5 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/TerminalActivity.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/TerminalActivity.kt
+@@ -1,34 +1,7 @@
+ package com.dergoogler.mmrl.ui.activity
+ 
+-import android.util.Log
+ import android.view.WindowManager
+-import com.dergoogler.mmrl.ext.tmpDir
+-import com.dergoogler.mmrl.viewmodel.TerminalViewModel
+-import kotlinx.coroutines.Job
+-import kotlinx.coroutines.cancel
+-import kotlin.getValue
+ 
+ abstract class TerminalActivity : MMRLComponentActivity() {
+-    protected open var terminalJob: Job? = null
+     override val windowFlags = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+-
+-    private fun TerminalViewModel.cancelJob(message: String) {
+-        try {
+-            terminalJob?.cancel(message)
+-            // terminal.shell.close() -- shell API removed in terminal:1.0.2
+-        } catch (e: Exception) {
+-            Log.e(TAG, "Failed to cancel job", e)
+-        }
+-    }
+-
+-    protected fun TerminalViewModel.destroy() {
+-        Log.d(TAG, "$TAG destroy")
+-        tmpDir.deleteRecursively()
+-        cancelJob("$TAG was destroyed")
+-        super.onDestroy()
+-    }
+-
+-    companion object {
+-        private const val TAG = "TerminalActivity"
+-    }
+ }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/action/ActionActivity.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/action/ActionActivity.kt
+index f0b425c52f8d940374646c90f6e2f71f59b85137..172c8dfca890996b7a2e1c77206f9b60ccafba68 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/action/ActionActivity.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/action/ActionActivity.kt
+@@ -29,7 +29,8 @@ class ActionActivity : TerminalActivity() {
+             finish()
+         } else {
+             Log.d(TAG, "onCreate: $modId")
+-            initAction(modId)
++            if (savedInstanceState?.getBoolean("operationStarted") == true) viewModel.restoreInterrupted()
++            viewModel.launchOperation { viewModel.runAction(modId) }
+         }
+ 
+         setBaseContent {
+@@ -37,14 +38,13 @@ class ActionActivity : TerminalActivity() {
+         }
+     }
+ 
+-    private fun initAction(modId: ModId) {
+-        lifecycleScope.launch(Dispatchers.IO) {
+-            viewModel.runAction(modId)
+-        }
++    override fun onSaveInstanceState(outState: Bundle) {
++        outState.putBoolean("operationStarted", viewModel.operationStarted)
++        super.onSaveInstanceState(outState)
+     }
+ 
+     override fun onDestroy() {
+-        viewModel.destroy()
++        if (isFinishing) viewModel.cancelOperation()
+         super.onDestroy()
+     }
+ 
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/action/ActionScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/action/ActionScreen.kt
+index 1aea464bcf9fd919ddc967aaea5ba803417d002f..e560a5f029a53043f6ee26de71e16983e09bc8b5 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/action/ActionScreen.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/action/ActionScreen.kt
+@@ -159,12 +159,13 @@ fun ActionScreen(viewModel: ActionViewModel) =
+             contentWindowInsets = WindowInsets.none,
+         ) {
+             Terminal(
++                emulator = viewModel.retainedEmulator,
+                 modifier = Modifier
+                     .hazeSource(LocalHazeState.current)
+                     .padding(it)
+             ) { emu ->
+                 emu.setCursorStyle(TERMINAL_CURSOR_STYLE_NONE)
+-                viewModel.onEmulatorCreated(emu)
++                Unit
+             }
+         }
+     }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/install/InstallActivity.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/install/InstallActivity.kt
+index 7b84dad08cbf061f620caa1d75ac09e62245472f..0403e93025a6535313e13f78fbbfd309adef981c 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/install/InstallActivity.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/install/InstallActivity.kt
+@@ -42,14 +42,17 @@ class InstallActivity : TerminalActivity() {
+ 
+         Log.d(TAG, "InstallActivity onCreate: $uris")
+ 
+-        val confirm = intent.getBooleanExtra("confirm", true)
++        // The exported ZIP handler must never honor an external request to bypass confirmation.
++        val confirm = intent.getBooleanExtra("confirm", true) || intent.getStringExtra("internalLaunch") != internalLaunchToken
+ 
+         if (uris.isNullOrEmpty()) {
+             finish()
+             return
+         }
+ 
+-        if (!confirm) {
++        if (savedInstanceState?.getBoolean("operationStarted") == true) viewModel.restoreInterrupted()
++        if (viewModel.operationStarted) confirmDialog = false
++        if (!confirm && !viewModel.operationStarted) {
+             initModule(uris.toList())
+         }
+ 
+@@ -73,26 +76,23 @@ class InstallActivity : TerminalActivity() {
+         }
+     }
+ 
++    override fun onSaveInstanceState(outState: Bundle) {
++        outState.putBoolean("operationStarted", viewModel.operationStarted)
++        super.onSaveInstanceState(outState)
++    }
++
+     override fun onDestroy() {
+-        Timber.d("InstallActivity onDestroy")
+-        tmpDir.deleteRecursively()
+-        viewModel.destroy()
++        if (isFinishing) viewModel.cancelOperation()
+         super.onDestroy()
+     }
+ 
+     private fun initModule(uris: List<Uri>) {
+-        val job =
+-            lifecycleScope.launch {
+-                viewModel.installModules(
+-                    uris = uris,
+-                )
+-            }
+-
+-        terminalJob = job
++        viewModel.launchOperation { viewModel.installModules(uris = uris) }
+     }
+ 
+     companion object {
+         private const val TAG = "InstallActivity"
++        private val internalLaunchToken = java.util.UUID.randomUUID().toString()
+ 
+         fun start(
+             context: Context,
+@@ -103,6 +103,7 @@ class InstallActivity : TerminalActivity() {
+                 Intent(context, InstallActivity::class.java)
+                     .apply {
+                         putExtra("confirm", confirm)
++                        putExtra("internalLaunch", internalLaunchToken)
+                         putParcelableArrayListExtra("uris", ArrayList(uri))
+                     }
+ 
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/install/InstallScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/install/InstallScreen.kt
+index 852553a1a416f6a158ff3850836ca3c1ec338650..8f69cfbcd387deb84bfbc5f4c804735ff8bb1abe 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/install/InstallScreen.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/install/InstallScreen.kt
+@@ -211,12 +211,13 @@ fun InstallScreen(viewModel: InstallViewModel) =
+             contentWindowInsets = WindowInsets.none,
+         ) {
+             Terminal(
++                emulator = viewModel.retainedEmulator,
+                 modifier = Modifier
+                     .hazeSource(LocalHazeState.current)
+                     .padding(it)
+             ) { emu ->
+                 emu.setCursorStyle(TERMINAL_CURSOR_STYLE_NONE)
+-                viewModel.onEmulatorCreated(emu)
++                Unit
+             }
+         }
+     }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt
 index 35945cbf887df87404ba91692c14cf170ac4e5b5..bc8195eb7d4c5a7e4a32e2424367fda5f2432814 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt
@@ -1239,8 +1931,161 @@ index 35945cbf887df87404ba91692c14cf170ac4e5b5..bc8195eb7d4c5a7e4a32e2424367fda5
  
                              var changelogSheet by remember { mutableStateOf(false) }
                              if (changelogSheet) {
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/moduleView/NewViewScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/moduleView/NewViewScreen.kt
+index 592b389c29fda483e1fab7603387d340c7937f6c..8b0496eecfd0aa2f6ee5fcbf824cdb35ca5862c8 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/moduleView/NewViewScreen.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/moduleView/NewViewScreen.kt
+@@ -113,7 +113,7 @@ fun NewViewScreen(
+                 viewModel.installConfirm = false
+                 InstallActivity.start(
+                     context = context,
+-                    uri = it.toUri(),
++                    uri = it,
+                     confirm = false,
+                 )
+             }
+@@ -161,6 +161,7 @@ fun NewViewScreen(
+ 
+                     bulkModules.ifNotEmpty {
+                         bulkInstallViewModel.downloadMultiple(
++                            context = context,
+                             items = bulkModules,
+                             onAllSuccess = { uris ->
+                                 viewModel.installConfirm = false
+@@ -173,6 +174,7 @@ fun NewViewScreen(
+                             onFailure = { err ->
+                                 viewModel.installConfirm = false
+                                 Timber.e(err)
++                                android.widget.Toast.makeText(context, err.message ?: "Download failed", android.widget.Toast.LENGTH_LONG).show()
+                             },
+                         )
+                     }
+@@ -192,6 +194,7 @@ fun NewViewScreen(
+             localVersionCode = viewModel.localVersionCode,
+             isProviderAlive = viewModel.isProviderAlive,
+             getProgress = { viewModel.getProgress(it) },
++            onCancelDownload = { viewModel.cancelDownload(it) },
+             onDownload = download,
+             isBlacklisted = isBlacklisted,
+         )
+@@ -271,14 +274,9 @@ fun NewViewScreen(
+                             } ?: 0f
+ 
+                         if (progress != 0f) {
+-                            LinearProgressIndicator(
+-                                progress = { progress },
+-                                strokeCap = StrokeCap.Round,
+-                                modifier =
+-                                    Modifier
+-                                        .padding(vertical = 16.dp)
+-                                        .height(0.9.dp)
+-                                        .fillMaxWidth(),
++                            com.dergoogler.mmrl.ui.component.DownloadProgress(
++                                progress = progress,
++                                onCancel = { viewModel.cancelDownload(lastVersionItem) },
+                             )
+                         } else {
+                             HorizontalDivider(
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/moduleView/VersionSelectBottomSheet.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/moduleView/VersionSelectBottomSheet.kt
+index 621b871737ae2f5a31678371fe5d1cbaac837c2d..abbf1fcbdac7530a82d656c5566c4c525ec17697 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/moduleView/VersionSelectBottomSheet.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/moduleView/VersionSelectBottomSheet.kt
+@@ -43,6 +43,7 @@ fun VersionSelectBottomSheet(
+     localVersionCode: Int,
+     isProviderAlive: Boolean,
+     getProgress: @Composable (VersionItem) -> Float,
++    onCancelDownload: (VersionItem) -> Unit,
+     onDownload: (VersionItem, Boolean) -> Unit,
+ ) = BottomSheet(onDismissRequest = onClose) {
+     LazyColumn(
+@@ -64,15 +65,9 @@ fun VersionSelectBottomSheet(
+ 
+             val progress = getProgress(item)
+             if (progress != 0f) {
+-                LinearProgressIndicator(
+-                    progress = { progress },
+-                    strokeCap = StrokeCap.Round,
+-                    modifier =
+-                        Modifier
+-                            .height(2.dp)
+-                            .padding(horizontal = 20.dp)
+-                            .ignoreParentPadding(vertical = 2.dp)
+-                            .fillMaxWidth(),
++                com.dergoogler.mmrl.ui.component.DownloadProgress(
++                    progress = progress,
++                    onCancel = { onCancelDownload(item) },
+                 )
+             }
+         }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModuleItem.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModuleItem.kt
+index 51251cc814ea34dda5a24d43f76b832d733fe122..3daba5e8b360e1ae40468a293f39f54238a84792 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModuleItem.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModuleItem.kt
+@@ -78,6 +78,7 @@ import kotlinx.coroutines.launch
+ @Composable
+ fun ModuleItem(
+     progress: Float,
++    onCancelDownload: (() -> Unit)? = null,
+     indeterminate: Boolean = false,
+     alpha: Float = 1f,
+     decoration: TextDecoration = TextDecoration.None,
+@@ -310,16 +311,10 @@ fun ModuleItem(
+                                 .fillMaxWidth(),
+                     )
+ 
+-                progress != 0f ->
+-                    LinearProgressIndicator(
+-                        progress = { progress },
+-                        strokeCap = StrokeCap.Round,
+-                        modifier =
+-                            Modifier
+-                                .padding(top = 8.dp)
+-                                .height(1.5.dp)
+-                                .fillMaxWidth(),
+-                    )
++                progress != 0f -> com.dergoogler.mmrl.ui.component.DownloadProgress(
++                    progress = progress, onCancel = { onCancelDownload?.invoke() },
++                    modifier = Modifier.padding(horizontal = 8.dp),
++                )
+ 
+                 else ->
+                     HorizontalDivider(
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
+index b7d998cae1dc72c5c985f65394048c5834d73951..f41bf563d5685ae94a9b5e55909ae147d13a2d49 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
+@@ -152,7 +152,7 @@ private fun ModuleItem(
+     val isBlacklisted by Blacklist.isBlacklisted(blacklist)
+ 
+     val item = viewModel.getVersionItem(module)
+-    val progress = viewModel.getProgress(item)
++    val progress = viewModel.getProgress(item, module.id.id)
+ 
+     var open by remember { mutableStateOf(false) }
+ 
+@@ -169,6 +169,7 @@ private fun ModuleItem(
+         isProviderAlive = isProviderAlive,
+         isBlacklisted = isBlacklisted,
+         progress = progress,
++        onCancelDownload = { com.dergoogler.mmrl.service.DownloadService.cancelByKey(com.dergoogler.mmrl.service.DownloadService.key(item, module.id.id)) },
+         indeterminate = ops.isOpsRunning,
+         alpha =
+             when (module.state) {
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt
+index f2957e11f99764f71b816db0a432546f5e879cbe..1de8cb93a42f5e5405c47ab9f11e0f67bbc3d518 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt
+@@ -85,7 +85,7 @@ fun ModulesScreen(viewModel: ModulesViewModel = hiltViewModel()) =
+                 if (install) {
+                     InstallActivity.start(
+                         context = context,
+-                        uri = it.toUri(),
++                        uri = it,
+                     )
+                 }
+             }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt
-index a9da830cd93ba5b492e6a15f382ed50cfe4bf63a..a96588705af99d9b6a52b59ee3dbabef02411f49 100644
+index a9da830cd93ba5b492e6a15f382ed50cfe4bf63a..e3a9998191175e38199f9cf15fe7a02ec6830a73 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt
 @@ -5,6 +5,16 @@ import androidx.compose.animation.core.tween
@@ -1269,7 +2114,23 @@ index a9da830cd93ba5b492e6a15f382ed50cfe4bf63a..a96588705af99d9b6a52b59ee3dbabef
                      }
                  },
              )
-@@ -202,7 +212,7 @@ fun RepositoriesScreen() =
+@@ -127,6 +137,7 @@ fun RepositoriesScreen() =
+ 
+         val bulkDownload: (List<BulkModule>, Boolean) -> Unit = { item, install ->
+             bulkInstallViewModel.downloadMultiple(
++                context = context,
+                 items = item,
+                 onAllSuccess = {
+                     bulkInstallViewModel.clearBulkModules()
+@@ -140,6 +151,7 @@ fun RepositoriesScreen() =
+                 },
+                 onFailure = {
+                     Timber.e(it)
++                    android.widget.Toast.makeText(context, it.message ?: "Download failed", android.widget.Toast.LENGTH_LONG).show()
+                 },
+             )
+         }
+@@ -202,7 +214,7 @@ fun RepositoriesScreen() =
              PullToRefreshBox(
                  state = pullToRefreshState,
                  isRefreshing = state.isRefreshing,
@@ -1278,7 +2139,7 @@ index a9da830cd93ba5b492e6a15f382ed50cfe4bf63a..a96588705af99d9b6a52b59ee3dbabef
                  indicator = {
                      Indicator(
                          modifier =
-@@ -248,55 +258,91 @@ fun RepositoriesScreen() =
+@@ -248,55 +260,91 @@ fun RepositoriesScreen() =
      }
  
  @Composable
@@ -1414,6 +2275,71 @@ index a9da830cd93ba5b492e6a15f382ed50cfe4bf63a..a96588705af99d9b6a52b59ee3dbabef
  }
  
  @Composable
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/items/BulkBottomSheet.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/items/BulkBottomSheet.kt
+index 7a1f98241d69134ebce81a9accddc6528e78b3d3..30ef7f71d1dbc3933b3527708b8666111aaf25c8 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/items/BulkBottomSheet.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/items/BulkBottomSheet.kt
+@@ -87,19 +87,13 @@ fun BulkBottomSheet(
+                     removeBulkModule = bulkInstallViewModel::removeBulkModule,
+                 )
+ 
+-                val progress = bulkInstallViewModel.getProgress(module.versionItem)
++                val progress = bulkInstallViewModel.getProgress(module.versionItem, module.id)
+                 if (progress != 0f) {
+-                    LinearProgressIndicator(
+-                        progress = { progress },
+-                        strokeCap = StrokeCap.Round,
+-                        modifier =
+-                            Modifier
+-                                .height(2.dp)
+-                                .padding(horizontal = 20.dp)
+-                                .ignoreParentPadding(vertical = 2.dp)
+-                                .fillMaxWidth(),
+-                    )
+-                }
++                com.dergoogler.mmrl.ui.component.DownloadProgress(
++                    progress = progress,
++                    onCancel = { com.dergoogler.mmrl.service.DownloadService.cancelByKey(com.dergoogler.mmrl.service.DownloadService.key(module.versionItem, module.id)) },
++                )
++            }
+             }
+         }
+     }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/DownloadPathItem.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/DownloadPathItem.kt
+index 4ad5501b105c9b6c43b48f29e6e19bcfa132ea50..440c972c2fee3b8f670b291d15da2cf7ff276b99 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/DownloadPathItem.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/DownloadPathItem.kt
+@@ -50,16 +50,19 @@ private fun OpenDocumentTreeDialog(
+     onConfirm: (String) -> Unit,
+ ) {
+     var name by remember {
+-        mutableStateOf(File(path).toRelativeString(Const.PUBLIC_DOWNLOADS))
++        mutableStateOf(runCatching { File(path).toRelativeString(Const.PUBLIC_DOWNLOADS) }.getOrDefault(""))
+     }
+ 
++    val destination = runCatching { com.dergoogler.mmrl.service.DownloadPolicy.destination(name, "module.zip", Const.PUBLIC_DOWNLOADS).parentFile }.getOrNull()
++
+     TextFieldDialog(
+         onDismissRequest = onClose,
+         title = { Text(text = stringResource(id = R.string.settings_download_path)) },
+         confirmButton = {
+             TextButton(
++                enabled = destination != null,
+                 onClick = {
+-                    val new = Const.PUBLIC_DOWNLOADS.resolve(name)
++                    val new = checkNotNull(destination)
+                     onConfirm(new.path)
+                     onClose()
+                 },
+@@ -83,6 +86,8 @@ private fun OpenDocumentTreeDialog(
+             shape = RoundedCornerShape(15.dp),
+             label = { Text(text = Const.PUBLIC_DOWNLOADS.absolutePath) },
+             singleLine = true,
++            isError = destination == null,
++            supportingText = { if (destination == null) Text("Choose a directory inside Downloads") },
+         )
+     }
+ }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt
 index adf82b5ec9a4de163a5f9da10672d8589c7b4814..ef1251f6fd4896f4cae2a8bf6bed737c2f7d17ca 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt
@@ -1537,7 +2463,7 @@ index 12077de1f8f4155c8eeea946a507db06638f6b58..b9d8a549a8583ab2cbef5735cdaa692e
              checked = ProviderService.isActive,
              onChange = {
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/updates/UpdatesScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/updates/UpdatesScreen.kt
-index d061b28318edb2eddebb9a8619d0241371171d24..050fd81960a8ff17758acbeb81fe72dfeb4a72a9 100644
+index d061b28318edb2eddebb9a8619d0241371171d24..96df810930bac6d70903ee7625d52c43e8a6a5f5 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/updates/UpdatesScreen.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/updates/UpdatesScreen.kt
 @@ -110,21 +110,13 @@ fun UpdatesScreen() {
@@ -1563,48 +2489,935 @@ index d061b28318edb2eddebb9a8619d0241371171d24..050fd81960a8ff17758acbeb81fe72df
                              viewModel.setRepositoryServiceEnabled(false)
                              snackbarHost.showSnackbar(context.getString(R.string.repository_service_stopped))
                          }
+@@ -154,22 +146,14 @@ fun UpdatesScreen() {
+             title = stringResource(id = R.string.page_modules),
+         ) {
+             SwitchItem(
+-                checked = ModuleService.isActive,
++                checked = userPreferences.moduleServiceEnabled,
+                 enabled = viewModel.isProviderAlive && ProviderService.isActive,
+                 onChange = {
+                     scope.launch {
+                         if (it) {
+-                            ModuleService.start(
+-                                context,
+-                                userPreferences.autoUpdateReposInterval,
+-                            )
+                             viewModel.setModuleServiceEnabled(true)
+                             snackbarHost.showSnackbar(context.getString(R.string.module_service_started))
+                         } else {
+-                            ModuleService.stop(context)
+-                            while (ModuleService.isActive) {
+-                                delay(100)
+-                            }
+                             viewModel.setModuleServiceEnabled(false)
+                             snackbarHost.showSnackbar(context.getString(R.string.module_service_stopped))
+                         }
+@@ -183,7 +167,7 @@ fun UpdatesScreen() {
+             RadioDialogItem(
+                 selection = userPreferences.checkModuleUpdatesInterval,
+                 options = optionsOfHours,
+-                enabled = viewModel.isProviderAlive && ModuleService.isActive && ProviderService.isActive,
++                enabled = viewModel.isProviderAlive && userPreferences.moduleServiceEnabled && ProviderService.isActive,
+                 onConfirm = {
+                     viewModel.setCheckModuleUpdatesInterval(it.value)
+                 },
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ActionViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ActionViewModel.kt
+index 150a76f0f9b8de1493286e2f94c2151bbd718ee3..b1057481b49f2be04d00a6a21b0e1613437bc79b 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ActionViewModel.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ActionViewModel.kt
+@@ -69,7 +69,13 @@ constructor(
+ 
+     suspend fun runAction(modId: ModId) =
+         withContext(Dispatchers.IO) {
+-            val module = localModule(modId.toString())
++            if (!platformReadyDeferred.await() || !PlatformManager.isAlive) {
++                event = Event.FAILED
++                log("Root platform unavailable")
++                return@withContext
++            }
++            require(com.dergoogler.mmrl.model.ModuleIdentity.isSafeId(modId.id) && modId.baseDir == ModId.ADB_DIR) { "Invalid module identity" }
++            val module = PlatformManager.moduleManager.getModuleById(modId)
+             val userPreferences = userPreferencesRepository.data.first()
+             event = Event.LOADING
+ 
+@@ -138,7 +144,16 @@ constructor(
+                 }
+ 
+             val emu = emulatorReady.await()
+-            val result = emu.newSuperUserPty(command, env)
++            com.dergoogler.mmrl.operation.ActiveModuleOperations.begin(context, modId.id, "action")
++            var known = false
++            val result = try {
++                emu.newSuperUserPty(command, env).also { known = it.isSuccess }
++            } finally {
++                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
++                    com.dergoogler.mmrl.operation.ActiveModuleOperations.end(context, modId.id, known)
++                    runCatching { modulesRepository.getLocalAll() }.onFailure { Timber.w(it, "Action reconciliation deferred") }
++                }
++            }
+             val success = result.isSuccess
+             if (success) {
+                 return@withContext true
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/BulkInstallViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/BulkInstallViewModel.kt
-index 4cfc2f8841c1cabb19f73309dd0ae2f29956484a..617f992790ec592c8dc95b655ea7f77c7447c921 100644
+index 4cfc2f8841c1cabb19f73309dd0ae2f29956484a..219b338b5f603b4ec821b13eb15d5fbb9edc2a3c 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/BulkInstallViewModel.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/BulkInstallViewModel.kt
-@@ -86,6 +86,9 @@ class BulkInstallViewModel
-                         DownloadService.TaskItem(
-                             key = item.hashCode(),
-                             url = item.zipUrl,
-+                        sourceUrl = item.repoUrl,
-+                        sourceProvenance = item.sourceProvenance,
-+                        expectedModuleId = it.id,
-                             filename = filename,
-                             title = it.name,
-                             desc = item.versionDisplay,
+@@ -1,6 +1,11 @@
+ package com.dergoogler.mmrl.viewmodel
+ 
+ import android.app.Application
++import android.content.Context
++import kotlinx.coroutines.async
++import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.supervisorScope
++import kotlinx.coroutines.CancellationException
+ import android.net.Uri
+ import android.widget.Toast
+ import androidx.compose.runtime.Composable
+@@ -60,87 +65,71 @@ class BulkInstallViewModel
+             bulkModulesFlow.value = listOf()
+         }
+ 
++        /**
++         * Submit all items to the shared two-slot queue, not one network loop per caller.
++         * Preserve input order and launch install only if every requested artifact succeeded.
++         */
++        private var batchActive = false
++
+         fun downloadMultiple(
++            context: Context,
+             items: List<BulkModule>,
+             onAllSuccess: (List<Uri>) -> Unit,
+             onFailure: (Throwable) -> Unit,
+         ) {
++            if (batchActive) return
++            batchActive = true
+             viewModelScope.launch {
+-                val downloadPath = File(userPreferencesRepository.data.first().downloadPath)
+-
+-                val downloadedFiles = mutableListOf<Uri>()
+-                val exceptions = mutableListOf<Throwable>()
+-
+-                items.forEach {
+-                    val item = it.versionItem
+-
+-                    val filename =
+-                        Utils.getFilename(
+-                            name = it.name,
+-                            version = item.version,
+-                            versionCode = item.versionCode,
+-                            extension = "zip",
+-                        )
+-
+-                    val task =
+-                        DownloadService.TaskItem(
+-                            key = item.hashCode(),
+-                            url = item.zipUrl,
+-                            filename = filename,
+-                            title = it.name,
+-                            desc = item.versionDisplay,
+-                        )
+-
+-                    val downloadDeferred = CompletableDeferred<Uri>()
+-                    val listener =
+-                        object : DownloadService.IDownloadListener {
+-                            override fun getProgress(value: Float) {}
+-
+-                            override fun onFileExists() {
+-                                Toast
+-                                    .makeText(
++                try {
++                    require(items.isNotEmpty()) { "No modules selected" }
++                    DownloadService.ensurePermission(context)
++                    val path = userPreferencesRepository.data.first().downloadPath
++                    val results = supervisorScope {
++                        items.map { module ->
++                            async {
++                                val item = module.versionItem
++                                try {
++                                    Result.success(DownloadService.download(
+                                         context,
+-                                        context.getString(R.string.file_already_exists),
+-                                        Toast.LENGTH_SHORT,
+-                                    ).show()
++                                        DownloadService.TaskItem(
++                                            key = DownloadService.key(item, module.id),
++                                            url = item.zipUrl,
++                                            sourceUrl = item.repoUrl,
++                                            sourceProvenance = item.sourceProvenance,
++                                            expectedModuleId = module.id,
++                                            filename = Utils.getFilename(module.name, item.version, item.versionCode, "zip"),
++                                            title = module.name,
++                                            desc = item.versionDisplay,
++                                        ),
++                                        path,
++                                    ))
++                                } catch (cancelled: CancellationException) {
++                                    throw cancelled
++                                } catch (error: Exception) {
++                                    Result.failure<Uri>(error)
++                                }
+                             }
+-
+-                            override fun onSuccess() {
+-                                val file = downloadPath.resolve(filename)
+-                                downloadDeferred.complete(file.toUri())
+-                            }
+-
+-                            override fun onFailure(e: Throwable) {
+-                                downloadDeferred.completeExceptionally(e)
+-                            }
+-                        }
+-
+-                    try {
+-                        DownloadService.start(
+-                            context = context,
+-                            task = task,
+-                            listener = listener,
+-                        )
+-                        val file = downloadDeferred.await()
+-                        downloadedFiles.add(file)
+-                    } catch (e: Throwable) {
+-                        exceptions.add(e)
+-                        Timber.d(e)
++                        }.awaitAll()
+                     }
+-                }
+-
+-                if (exceptions.isEmpty()) {
+-                    onAllSuccess(downloadedFiles)
+-                } else {
+-                    onFailure(exceptions.first())
++                    val failures = results.mapIndexedNotNull { index, result ->
++                        result.exceptionOrNull()?.let { "${items[index].name}: ${it.message ?: "Download failed"}" }
++                    }
++                    if (failures.isEmpty()) onAllSuccess(results.map { it.getOrThrow() })
++                    else onFailure(java.io.IOException("${failures.size}/${items.size} downloads failed: ${failures.joinToString("; ")}"))
++                } catch (cancelled: CancellationException) {
++                    throw cancelled
++                } catch (error: Exception) {
++                    onFailure(error)
++                } finally {
++                    batchActive = false
+                 }
+             }
+         }
+ 
+         @Composable
+-        fun getProgress(item: VersionItem): Float {
+-            val progress by DownloadService
+-                .getProgressByKey(item.hashCode())
++        fun getProgress(item: VersionItem, moduleId: String): Float {
++            val key = DownloadService.key(item, moduleId)
++            val progress by androidx.compose.runtime.remember(key) { DownloadService.getProgressByKey(key) }
+                 .collectAsStateWithLifecycle(initialValue = 0f)
+ 
+             return progress
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt
+index f71a194d6410ca03793f2f2b446e90698918fa33..10d5aa51e9c6a1185b56cae96ee30d8be5e49e19 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/InstallViewModel.kt
+@@ -25,6 +25,7 @@ import com.topjohnwu.superuser.CallbackList
+ import dagger.hilt.android.lifecycle.HiltViewModel
+ import dev.mmrlx.terminal.newSuperUserPty
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.runBlocking
+@@ -72,172 +73,83 @@ constructor(
+         }
+ 
+     suspend fun installModules(uris: List<Uri>) {
+-        if (!platformReadyDeferred.await()) {
+-            log(R.string.platform_initialization_failed_cannot_install)
+-            event = Event.FAILED
+-            return
+-        }
+-
+-        if (!PlatformManager.isAlive) {
++        if (!platformReadyDeferred.await() || !PlatformManager.isAlive) {
+             log(R.string.platform_not_alive_cannot_install)
+             event = Event.FAILED
+             return
+         }
+-
+-        val userPreferences = userPreferencesRepository.data.first()
+-        event = Event.LOADING
+-        var allSucceeded = true
+-
+-        val processedModules = mutableListOf<Pair<Uri, BulkModule?>>()
+-        var blacklistedModuleFound = false
+-
+-        withContext(Dispatchers.IO) {
+-            for (uri in uris) {
+-                val path = context.getPathForUri(uri)
+-                if (path == null) {
+-                    withContext(Dispatchers.Main) {
+-                        devLog(
+-                            R.string.unable_to_find_path_for_uri,
+-                            uri.toString(),
+-                        )
++        val stage = withContext(Dispatchers.IO) {
++            java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "install-").toFile()
++        }
++        try {
++            val preferences = userPreferencesRepository.data.first()
++            val prepared = withContext(Dispatchers.IO) {
++                val job = coroutineContext
++                val items = uris.mapIndexed { index, uri ->
++                    val file = File(stage, "module-$index.zip")
++                    checkNotNull(context.contentResolver.openInputStream(uri)) { "Cannot open selected module ZIP" }.use { input ->
++                        file.outputStream().use { output ->
++                            val buffer = ByteArray(64 * 1024)
++                            var size = 0L
++                            while (true) {
++                                job.ensureActive()
++                                val count = input.read(buffer)
++                                if (count < 0) break
++                                if (count == 0) continue
++                                size = com.dergoogler.mmrl.network.NetworkPolicy.addReceivedBytes(size, count)
++                                output.write(buffer, 0, count)
++                            }
++                        }
+                     }
+-                    processedModules.add(uri to null)
+-                    allSucceeded = false
+-                    continue
+-                }
+-
+-                if (userPreferences.strictMode && !path.endsWith(".zip")) {
+-                    withContext(Dispatchers.Main) {
+-                        log(
+-                            R.string.is_not_a_module_file_magisk_modules_must_be_zip_files_skipping,
+-                            path,
+-                        )
++                    com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy.validateModuleZip(file) { job.ensureActive() }
++                    val digest = file.inputStream().use { com.dergoogler.mmrl.service.DownloadPolicy.digest(it) { job.ensureActive() } }
++                    com.dergoogler.mmrl.service.DownloadStorage(context).verifyStaged(uri, digest)
++                    val archiveId = com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy.moduleProperties(file)["id"]
++                    require(archiveId != null && com.dergoogler.mmrl.model.ModuleIdentity.isSafeId(archiveId)) { "Invalid archive module ID" }
++                    val info = checkNotNull(PlatformManager.moduleManager.getModuleInfo(file.path)) { "Cannot inspect module ZIP" }
++                    require(info.id.id == archiveId && com.dergoogler.mmrl.model.ModuleIdentity.isSafeId(info.id.id)) { "Invalid module ID" }
++                    require(!Blacklist.isBlacklisted(preferences.blacklistAlerts, getBlacklistById(info.id.id))) {
++                        "Installation blocked by module blacklist"
+                     }
+-                    processedModules.add(uri to null)
+-                    allSucceeded = false
+-                    continue
++                    Triple(uri, file, info)
+                 }
+-
+-                val info = PlatformManager.moduleManager.getModuleInfo(path)
+-                if (info == null) {
+-                    withContext(Dispatchers.Main) {
+-                        devLog(
+-                            R.string.unable_to_gather_module_info_of_file,
+-                            path,
+-                        )
+-                    }
+-                    processedModules.add(uri to null)
+-                    allSucceeded = false
+-                    continue
++                require(items.isNotEmpty()) { "No module ZIPs selected" }
++                require(items.map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.third.id.id) }.distinct().size == items.size) {
++                    "Duplicate module IDs in installation batch"
+                 }
+-
+-                val blacklist = getBlacklistById(info.id.toString())
+-                if (Blacklist.isBlacklisted(userPreferences.blacklistAlerts, blacklist)) {
+-                    withContext(Dispatchers.Main) {
+-                        log(R.string.cannot_install_blacklisted_modules_settings_security_blacklist_alerts)
+-                        event = Event.FAILED
+-                    }
+-                    allSucceeded = false
+-                    blacklistedModuleFound = true
++                items
++            }
++            val bulk = prepared.map { BulkModule(id = it.third.id.id, name = it.third.name) }
++            event = Event.LOADING
++            var succeeded = true
++            for ((uri, file, module) in prepared) {
++                if (preferences.clearInstallTerminal && prepared.size > 1) log(CLEAR_CMD)
++                if (!install(file.path, bulk, module)) {
++                    succeeded = false
++                    log(R.string.installation_aborted_due_to_an_error)
+                     break
+                 }
+-                processedModules.add(uri to BulkModule(id = info.id.toString(), name = info.name))
+-            }
+-        }
+-
+-        if (blacklistedModuleFound) {
+-            return
+-        }
+-
+-        val validBulkModules = processedModules.mapNotNull { it.second }
+-
+-        for (item in processedModules) {
+-            val uri = item.first
+-            val bulkModuleInfo = item.second
+-            if (bulkModuleInfo == null) {
+-                continue
+-            }
+-
+-            if (userPreferences.clearInstallTerminal && uris.size > 1) {
+-                log(CLEAR_CMD)
+-            }
+-
+-            val result = loadAndInstallModule(uri, validBulkModules)
+-            if (!result) {
+-                allSucceeded = false
+-                withContext(Dispatchers.Main) {
+-                    log(context.getString(R.string.installation_aborted_due_to_an_error))
++                if (preferences.deleteZipFile) withContext(Dispatchers.IO) {
++                    runCatching {
++                        if (uri.scheme == "file") {
++                            val path = checkNotNull(uri.path)
++                            PlatformManager.fileManager.deleteOnExit(path)
++                        } else context.contentResolver.delete(uri, null, null)
++                    }.onFailure { Timber.w(it, "Unable to remove installed source ZIP") }
+                 }
+-                break
+             }
++            event = if (succeeded) Event.SUCCEEDED else Event.FAILED
++        } catch (cancelled: kotlinx.coroutines.CancellationException) {
++            event = Event.FAILED
++            throw cancelled
++        } catch (error: Exception) {
++            log(error.message ?: "Installation failed")
++            event = Event.FAILED
++        } finally {
++            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { stage.deleteRecursively() }
+         }
+-        event = if (allSucceeded) Event.SUCCEEDED else Event.FAILED
+     }
+ 
+-    private val datePattern = runBlocking { userPreferencesRepository.data.first().datePattern }
+-
+-    private suspend fun loadAndInstallModule(
+-        uri: Uri,
+-        allBulkModulesInBatch: List<BulkModule>,
+-    ): Boolean =
+-        withContext(Dispatchers.IO) {
+-            val path = context.getPathForUri(uri)
+-
+-            if (path != null) {
+-                val moduleInfoFromPath = PlatformManager.moduleManager.getModuleInfo(path)
+-                if (moduleInfoFromPath != null) {
+-                    withContext<Unit>(Dispatchers.Main) {
+-                        moduleInfoFromPath.let { mod ->
+-                            devLog(R.string.install_view_module_info)
+-                            devLog("ID: ${mod.id.id}")
+-                            devLog("Name: ${mod.name}")
+-                            devLog("Version: ${mod.version}")
+-                            devLog("Version Code: ${mod.versionCode}")
+-                            devLog("Author: ${mod.author}")
+-                            devLog("Description: ${mod.description}")
+-                            devLog("Update JSON: ${mod.updateJson}")
+-                            devLog("State: ${mod.state}")
+-                            devLog("Size: ${mod.size.toFormattedFileSize()}")
+-                            devLog(
+-                                "Last Updated: ${
+-                                    mod.lastUpdated.toFormattedDateSafely(
+-                                        datePattern
+-                                    )
+-                                }"
+-                            )
+-                            devLog("::endgroup::")
+-                        }
+-                    }
+-                    return@withContext install(path, allBulkModulesInBatch, moduleInfoFromPath)
+-                }
+-            }
+-
+-            withContext(Dispatchers.Main) { log(R.string.copying_zip_to_temp_directory) }
+-            val tmpFile =
+-                context.copyToDir(uri, context.tmpDir) ?: run {
+-                    withContext(Dispatchers.Main) {
+-                        event = Event.FAILED
+-                        log(context.getString(R.string.copying_failed))
+-                    }
+-                    return@withContext false
+-                }
+-
+-            val moduleInfoFromTmp = PlatformManager.moduleManager.getModuleInfo(tmpFile.path)
+-            if (moduleInfoFromTmp == null) {
+-                withContext(Dispatchers.Main) {
+-                    event = Event.FAILED
+-                    log(R.string.unable_to_gather_module_info)
+-                }
+-                tmpFile.delete()
+-                return@withContext false
+-            }
+-
+-            withContext(Dispatchers.Main) {
+-                devLog(R.string.install_view_module_info, moduleInfoFromTmp.toString())
+-            }
+-            return@withContext install(tmpFile.path, allBulkModulesInBatch, moduleInfoFromTmp)
+-        }
+-
+     private suspend fun install(
+         zipPath: String,
+         allBulkModulesInBatch: List<BulkModule>,
+@@ -275,56 +187,26 @@ constructor(
+             }*/
+ 
+             val emu = emulatorReady.await()
+-            val result = emu.newSuperUserPty(installCommand, env)
+-            val success = result.isSuccess
+-            if (success) {
+-                module.nullable(::insertLocal)
+-
+-                if (userPreferences.deleteZipFile) {
+-                    deleteBySu(zipPath)
+-                }
+-            } else {
+-                withContext(Dispatchers.Main) {
+-                    log("Error: Installation failed for ${zipFile.name}. Exit code: ${-999/*result.code*/}")
+-                    result.onFailure { devLog("Shell Error: $it") }
+-                }
+-                if (module != null /*&& !shell.isAlive*/) {
+-                    withContext(Dispatchers.IO) {
+-                        runCatching {
+-                            SuFile("/data/adb/modules_update/${module.id}").deleteRecursively()
+-                        }.onFailure {
+-                            Timber.e(
+-                                it,
+-                                "Failed to cleanup /data/adb/modules_update/${module.id}",
+-                            )
+-                        }
++            val moduleId = module?.id?.id ?: return@withContext false
++            com.dergoogler.mmrl.operation.ActiveModuleOperations.begin(context, moduleId, "install", checkNotNull(module).versionCode.toString())
++            var known = false
++            try {
++                val result = emu.newSuperUserPty(installCommand, env)
++                val success = result.isSuccess
++                known = success
++                if (!success) {
++                    withContext(Dispatchers.Main) {
++                        log("Installation failed or was interrupted. Existing staged root files were preserved.")
++                        result.onFailure { devLog("Shell Error: $it") }
+                     }
+                 }
+-            }
+-            return@withContext success
+-        }
+-
+-    private suspend fun insertLocal(module: LocalModule) {
+-        withContext(Dispatchers.IO) {
+-            localRepository.insertLocal(module)
+-        }
+-    }
+-
+-    private fun deleteBySu(zipPath: String) {
+-        viewModelScope.launch(Dispatchers.IO) {
+-            runCatching {
+-                PlatformManager.fileManager.deleteOnExit(zipPath)
+-            }.onFailure {
+-                Timber.e(it, "Failed to delete $zipPath via su")
+-                withContext(Dispatchers.Main) {
+-                    log("Warning: Failed to delete $zipPath after installation.")
+-                }
+-            }.onSuccess {
+-                Timber.d("Deleted: $zipPath")
+-                withContext(Dispatchers.Main) {
+-                    devLog(R.string.deleted_zip_file, zipPath)
++                return@withContext success
++            } finally {
++                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
++                    com.dergoogler.mmrl.operation.ActiveModuleOperations.end(context, moduleId, known)
++                    runCatching { modulesRepository.getLocalAll() }.onFailure { Timber.w(it, "Install reconciliation deferred") }
+                 }
+             }
+         }
+-    }
++
+ }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModuleViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModuleViewModel.kt
-index 434401884092ab7ce317d460de7427f8ab060594..093478c57fa0bf637f2d0f2eaff5925f5aac170b 100644
+index 434401884092ab7ce317d460de7427f8ab060594..da3a3982156fee6fb4141fc17f9b2046fa3e3c6f 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModuleViewModel.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModuleViewModel.kt
-@@ -230,6 +230,9 @@ class ModuleViewModel
-                     DownloadService.TaskItem(
-                         key = item.hashCode(),
-                         url = item.zipUrl,
-+                        sourceUrl = item.repoUrl,
-+                        sourceProvenance = item.sourceProvenance,
-+                        expectedModuleId = online.id,
-                         filename = filename,
-                         title = online.name,
-                         desc = item.versionDisplay,
+@@ -205,97 +205,72 @@ class ModuleViewModel
+             }
+         }
+ 
++        private val activeDownloads = mutableSetOf<String>()
++
+         fun downloader(
+             context: Context,
+             item: VersionItem,
+-            onSuccess: (File) -> Unit,
++            onSuccess: (android.net.Uri) -> Unit,
+         ) {
++            val key = DownloadService.key(item, online.id)
++            if (!activeDownloads.add(key)) return
+             viewModelScope.launch {
+-                val downloadPath =
+-                    File(
+-                        userPreferencesRepository.data
+-                            .first()
+-                            .downloadPath,
+-                    )
+-
+-                val filename =
+-                    Utils.getFilename(
+-                        name = online.name,
+-                        version = item.version,
+-                        versionCode = item.versionCode,
+-                        extension = "zip",
+-                    )
+-
+-                val task =
+-                    DownloadService.TaskItem(
+-                        key = item.hashCode(),
+-                        url = item.zipUrl,
+-                        filename = filename,
+-                        title = online.name,
+-                        desc = item.versionDisplay,
++                try {
++                    DownloadService.ensurePermission(context)
++                    val uri = DownloadService.download(
++                        context,
++                        DownloadService.TaskItem(
++                            key = DownloadService.key(item, online.id),
++                            url = item.zipUrl,
++                            sourceUrl = item.repoUrl,
++                            sourceProvenance = item.sourceProvenance,
++                            expectedModuleId = online.id,
++                            filename = Utils.getFilename(online.name, item.version, item.versionCode, "zip"),
++                            title = online.name,
++                            desc = item.versionDisplay,
++                        ),
++                        userPreferencesRepository.data.first().downloadPath,
+                     )
+-
+-                val listener =
+-                    object : DownloadService.IDownloadListener {
+-                        override fun getProgress(value: Float) {}
+-
+-                        override fun onFileExists() {
+-                            Toast
+-                                .makeText(
+-                                    context,
+-                                    context.getString(R.string.file_already_exists),
+-                                    Toast.LENGTH_SHORT,
+-                                ).show()
+-                        }
+-
+-                        override fun onSuccess() {
+-                            if (downloadPath.exists() && downloadPath.mkdirs()) {
+-                                Timber.d("Created directory: $downloadPath")
+-                            }
+-
+-                            onSuccess(downloadPath.resolve(filename))
+-                        }
+-
+-                        override fun onFailure(e: Throwable) {
+-                            Timber.d(e)
+-                        }
+-                    }
+-
+-                DownloadService.start(
+-                    context = context,
+-                    task = task,
+-                    listener = listener,
+-                )
++                    onSuccess(uri)
++                } catch (cancelled: kotlinx.coroutines.CancellationException) {
++                    throw cancelled
++                } catch (error: Exception) {
++                    Timber.w(error, "Module download failed")
++                    Toast.makeText(context, error.message ?: "Download failed", Toast.LENGTH_LONG).show()
++                } finally {
++                    activeDownloads.remove(key)
++                }
+             }
+         }
+ 
++        fun cancelDownload(item: VersionItem?) = DownloadService.cancelByKey(DownloadService.key(item, online.id))
++
+         @Composable
+         fun getProgress(item: VersionItem): Float {
+-            val progress by DownloadService
+-                .getProgressByKey(item.hashCode())
++            val key = DownloadService.key(item, online.id)
++            val progress by androidx.compose.runtime.remember(key) { DownloadService.getProgressByKey(key) }
+                 .collectAsStateWithLifecycle(initialValue = 0f)
+ 
+             return progress
+         }
+ 
+         private val opsTasks = mutableStateListOf<ModId>()
+-        private val opsCallback =
+-            object : IModuleOpsCallback.Stub() {
+-                override fun onSuccess(id: ModId) {
+-                    viewModelScope.launch {
+-                        modulesRepository.getLocal(id)
+-                        opsTasks.remove(id)
+-                    }
+-                }
+-
+-                override fun onFailure(
+-                    id: ModId,
+-                    msg: String?,
+-                ) {
+-                    opsTasks.remove(id)
+-                    Timber.w("$id: $msg")
++        private fun mutateModule(module: LocalModule, target: State, useShell: Boolean) {
++            if (opsTasks.contains(module.id)) return
++            opsTasks.add(module.id)
++            viewModelScope.launch {
++                try {
++                    com.dergoogler.mmrl.operation.ModuleStateMutation.execute(context, modulesRepository, module.id, target, useShell)
++                } catch (cancelled: kotlinx.coroutines.CancellationException) {
++                    throw cancelled
++                } catch (error: Exception) {
++                    Timber.w(error, "Module state mutation failed")
++                    Toast.makeText(context, error.message ?: "Module state change failed", Toast.LENGTH_LONG).show()
++                } finally {
++                    opsTasks.remove(module.id)
+                 }
+             }
++        }
+ 
+         fun createModuleOps(
+             useShell: Boolean,
+@@ -305,14 +280,11 @@ class ModuleViewModel
+                 ModuleOps(
+                     isOpsRunning = opsTasks.contains(module.id),
+                     toggle = {
+-                        opsTasks.add(module.id)
+-                        PlatformManager.moduleManager.disable(module.id, useShell, opsCallback)
++                        mutateModule(module, State.DISABLE, useShell)
+                     },
+                     change = {
+                         Timber.d("Pressed ENABLE")
+-                        opsTasks.add(module.id)
+-                        PlatformManager.moduleManager.remove(module.id, useShell, opsCallback)
+-                        local = local?.copy(state = State.REMOVE)
++                        mutateModule(module, State.REMOVE, useShell)
+                     },
+                 )
+ 
+@@ -320,14 +292,11 @@ class ModuleViewModel
+                 ModuleOps(
+                     isOpsRunning = opsTasks.contains(module.id),
+                     toggle = {
+-                        opsTasks.add(module.id)
+-                        PlatformManager.moduleManager.enable(module.id, useShell, opsCallback)
++                        mutateModule(module, State.ENABLE, useShell)
+                     },
+                     change = {
+                         Timber.d("Pressed DISABLE")
+-                        opsTasks.add(module.id)
+-                        PlatformManager.moduleManager.remove(module.id, useShell, opsCallback)
+-                        local = local?.copy(state = State.REMOVE)
++                        mutateModule(module, State.REMOVE, useShell)
+                     },
+                 )
+ 
+@@ -337,9 +306,7 @@ class ModuleViewModel
+                     toggle = {},
+                     change = {
+                         Timber.d("Pressed REMOVE")
+-                        opsTasks.add(module.id)
+-                        PlatformManager.moduleManager.enable(module.id, useShell, opsCallback)
+-                        local = local?.copy(state = State.ENABLE)
++                        mutateModule(module, State.ENABLE, useShell)
+                     },
+                 )
+ 
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
-index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..2053cf8a3c1012d11a3b920676086c217962d5c3 100644
+index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..856994df388fc1ef88541e0cfbf818aa08846512 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
-@@ -381,6 +381,9 @@ class ModulesViewModel
-                     DownloadService.TaskItem(
-                         key = item.hashCode(),
-                         url = item.zipUrl,
-+                        sourceUrl = item.repoUrl,
-+                        sourceProvenance = item.sourceProvenance,
-+                        expectedModuleId = module.id.toString(),
-                         filename = filename,
-                         title = module.name,
-                         desc = item.versionDisplay,
+@@ -113,23 +113,22 @@ class ModulesViewModel
+         private val versionItemCache = mutableStateMapOf<ModId, VersionItem?>()
+ 
+         private val opsTasks = mutableStateListOf<ModId>()
+-        private val opsCallback =
+-            object : IModuleOpsCallback.Stub() {
+-                override fun onSuccess(id: ModId) {
+-                    viewModelScope.launch {
+-                        modulesRepository.getLocal(id)
+-                        opsTasks.remove(id)
+-                    }
+-                }
+-
+-                override fun onFailure(
+-                    id: ModId,
+-                    msg: String?,
+-                ) {
+-                    opsTasks.remove(id)
+-                    Timber.w("$id: $msg")
++        private fun mutateModule(module: LocalModule, target: State, useShell: Boolean) {
++            if (opsTasks.contains(module.id)) return
++            opsTasks.add(module.id)
++            viewModelScope.launch {
++                try {
++                    com.dergoogler.mmrl.operation.ModuleStateMutation.execute(context, modulesRepository, module.id, target, useShell)
++                } catch (cancelled: kotlinx.coroutines.CancellationException) {
++                    throw cancelled
++                } catch (error: Exception) {
++                    Timber.w(error, "Module state mutation failed")
++                    Toast.makeText(context, error.message ?: "Module state change failed", Toast.LENGTH_LONG).show()
++                } finally {
++                    opsTasks.remove(module.id)
+                 }
+             }
++        }
+ 
+         init {
+             Timber.d("ModulesViewModel init")
+@@ -283,14 +282,10 @@ class ModulesViewModel
+                 ModuleOps(
+                     isOpsRunning = opsTasks.contains(module.id),
+                     toggle = {
+-                        opsTasks.add(module.id)
+-                        PlatformManager.moduleManager
+-                            .disable(module.id, useShell, opsCallback)
++                        mutateModule(module, State.DISABLE, useShell)
+                     },
+                     change = {
+-                        opsTasks.add(module.id)
+-                        PlatformManager.moduleManager
+-                            .remove(module.id, useShell, opsCallback)
++                        mutateModule(module, State.REMOVE, useShell)
+                     },
+                 )
+ 
+@@ -298,14 +293,10 @@ class ModulesViewModel
+                 ModuleOps(
+                     isOpsRunning = opsTasks.contains(module.id),
+                     toggle = {
+-                        opsTasks.add(module.id)
+-                        PlatformManager.moduleManager
+-                            .enable(module.id, useShell, opsCallback)
++                        mutateModule(module, State.ENABLE, useShell)
+                     },
+                     change = {
+-                        opsTasks.add(module.id)
+-                        PlatformManager.moduleManager
+-                            .remove(module.id, useShell, opsCallback)
++                        mutateModule(module, State.REMOVE, useShell)
+                     },
+                 )
+ 
+@@ -314,9 +305,7 @@ class ModulesViewModel
+                     isOpsRunning = opsTasks.contains(module.id),
+                     toggle = {},
+                     change = {
+-                        opsTasks.add(module.id)
+-                        PlatformManager.moduleManager
+-                            .enable(module.id, useShell, opsCallback)
++                        mutateModule(module, State.ENABLE, useShell)
+                     },
+                 )
+ 
+@@ -357,69 +346,49 @@ class ModulesViewModel
+             return item
+         }
+ 
++        private val activeDownloads = mutableSetOf<String>()
++
+         fun downloader(
+             context: Context,
+             module: LocalModule,
+             item: VersionItem,
+-            onSuccess: (File) -> Unit,
++            onSuccess: (android.net.Uri) -> Unit,
+         ) {
++            val key = DownloadService.key(item, module.id.id)
++            if (!activeDownloads.add(key)) return
+             viewModelScope.launch {
+-                val downloadPath =
+-                    userPreferencesRepository.data
+-                        .first()
+-                        .downloadPath
+-
+-                val filename =
+-                    Utils.getFilename(
+-                        name = module.name,
+-                        version = item.version,
+-                        versionCode = item.versionCode,
+-                        extension = "zip",
++                try {
++                    DownloadService.ensurePermission(context)
++                    val uri = DownloadService.download(
++                        context,
++                        DownloadService.TaskItem(
++                            key = DownloadService.key(item, module.id.id),
++                            url = item.zipUrl,
++                            sourceUrl = item.repoUrl,
++                            sourceProvenance = item.sourceProvenance,
++                            expectedModuleId = module.id.toString(),
++                            filename = Utils.getFilename(module.name, item.version, item.versionCode, "zip"),
++                            title = module.name,
++                            desc = item.versionDisplay,
++                        ),
++                        userPreferencesRepository.data.first().downloadPath,
+                     )
+-
+-                val task =
+-                    DownloadService.TaskItem(
+-                        key = item.hashCode(),
+-                        url = item.zipUrl,
+-                        filename = filename,
+-                        title = module.name,
+-                        desc = item.versionDisplay,
+-                    )
+-
+-                val listener =
+-                    object : DownloadService.IDownloadListener {
+-                        override fun getProgress(value: Float) {}
+-
+-                        override fun onFileExists() {
+-                            Toast
+-                                .makeText(
+-                                    context,
+-                                    context.getString(R.string.file_already_exists),
+-                                    Toast.LENGTH_SHORT,
+-                                ).show()
+-                        }
+-
+-                        override fun onSuccess() {
+-                            onSuccess(File(downloadPath).resolve(filename))
+-                        }
+-
+-                        override fun onFailure(e: Throwable) {
+-                            Timber.d(e)
+-                        }
+-                    }
+-
+-                DownloadService.start(
+-                    context = context,
+-                    task = task,
+-                    listener = listener,
+-                )
++                    onSuccess(uri)
++                } catch (cancelled: kotlinx.coroutines.CancellationException) {
++                    throw cancelled
++                } catch (error: Exception) {
++                    Timber.w(error, "Module download failed")
++                    Toast.makeText(context, error.message ?: "Download failed", Toast.LENGTH_LONG).show()
++                } finally {
++                    activeDownloads.remove(key)
++                }
+             }
+         }
+ 
+         @Composable
+-        fun getProgress(item: VersionItem?): Float {
+-            val progress by DownloadService
+-                .getProgressByKey(item.hashCode())
++        fun getProgress(item: VersionItem?, moduleId: String): Float {
++            val key = DownloadService.key(item, moduleId)
++            val progress by androidx.compose.runtime.remember(key) { DownloadService.getProgressByKey(key) }
+                 .collectAsStateWithLifecycle(initialValue = 0f)
+ 
+             return progress
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoriesViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoriesViewModel.kt
 index 44d6dee050634b1de1abb34015cd24f8d983788d..2160371db479d58dc5f7ae63310fa9850e6eab6e 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoriesViewModel.kt
@@ -1679,7 +3492,7 @@ index 44d6dee050634b1de1abb34015cd24f8d983788d..2160371db479d58dc5f7ae63310fa985
              }
      }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SettingsViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SettingsViewModel.kt
-index 92c410af11daa05b5ccac3a2cc441b155124fced..af4e35b2ab8d8de63ab6497d1466b61d626538a4 100644
+index 92c410af11daa05b5ccac3a2cc441b155124fced..7c84cf75e2536dd0e529d1d214b087675746808e 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SettingsViewModel.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SettingsViewModel.kt
 @@ -11,6 +11,7 @@ import com.dergoogler.mmrl.model.online.Blacklist
@@ -1698,7 +3511,15 @@ index 92c410af11daa05b5ccac3a2cc441b155124fced..af4e35b2ab8d8de63ab6497d1466b61d
              }
          }
  
-@@ -293,6 +295,9 @@ class SettingsViewModel
+@@ -135,6 +137,7 @@ class SettingsViewModel
+         fun setCheckModuleUpdatesInterval(value: Long) {
+             viewModelScope.launch {
+                 userPreferencesRepository.setCheckModuleUpdatesInterval(value)
++                if (userPreferencesRepository.data.first().moduleServiceEnabled) com.dergoogler.mmrl.service.ModuleService.start(getApplication<Application>(), value)
+             }
+         }
+ 
+@@ -293,12 +296,18 @@ class SettingsViewModel
          fun setRepositoryServiceEnabled(value: Boolean) {
              viewModelScope.launch {
                  userPreferencesRepository.setRepositoryServiceEnabled(value)
@@ -1708,6 +3529,78 @@ index 92c410af11daa05b5ccac3a2cc441b155124fced..af4e35b2ab8d8de63ab6497d1466b61d
              }
          }
  
+         fun setModuleServiceEnabled(value: Boolean) {
+             viewModelScope.launch {
+                 userPreferencesRepository.setModuleServiceEnabled(value)
++                val context = getApplication<Application>()
++                if (value) com.dergoogler.mmrl.service.ModuleService.start(context, userPreferencesRepository.data.first().checkModuleUpdatesInterval)
++                else com.dergoogler.mmrl.service.ModuleService.stop(context)
+             }
+         }
+ 
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/TerminalViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/TerminalViewModel.kt
+index 77e07a91695b887587a3bfc259d353cef28feb00..ce86f422bd40b6ce78961a749b5516cc36994a81 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/TerminalViewModel.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/TerminalViewModel.kt
+@@ -20,6 +20,8 @@ import com.dergoogler.mmrl.repository.ModulesRepository
+ import com.dergoogler.mmrl.utils.initPlatform
+ import dev.mmrlx.terminal.TerminalEmulator
+ import dev.mmrlx.terminal.appendLineOnMain
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Job
+ import kotlinx.coroutines.CompletableDeferred
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.flow.MutableStateFlow
+@@ -42,8 +44,11 @@ constructor(
+ ) : MMRLViewModel(application, localRepository, modulesRepository, userPreferencesRepository) {
+     protected val logs = mutableListOf<String>()
+ 
+-    protected var emulator: TerminalEmulator? = null
+-    protected val emulatorReady = CompletableDeferred<TerminalEmulator>()
++    val retainedEmulator = TerminalEmulator()
++    protected val emulatorReady = CompletableDeferred<TerminalEmulator>().apply { complete(retainedEmulator) }
++    var operationStarted by mutableStateOf(false)
++        private set
++    private var operationJob: Job? = null
+ 
+     var event by mutableStateOf(Event.LOADING)
+ 
+@@ -90,9 +95,32 @@ constructor(
+         PlatformManager.moduleManager.reboot(reason)
+     }
+ 
+-    fun onEmulatorCreated(emu: TerminalEmulator) {
+-        emulator = emu
+-        emulatorReady.complete(emu)
++    fun launchOperation(block: suspend () -> Unit) {
++        if (operationStarted) return
++        operationStarted = true
++        operationJob = viewModelScope.launch {
++            try {
++                block()
++            } catch (cancelled: CancellationException) {
++                event = Event.FAILED
++                throw cancelled
++            } catch (error: Exception) {
++                event = Event.FAILED
++                log(error.message ?: "Operation failed")
++                Timber.e(error)
++            }
++        }
++    }
++
++    fun restoreInterrupted() {
++        if (operationStarted) return
++        operationStarted = true
++        event = Event.FAILED
++        log("Previous operation was interrupted; it will not be replayed automatically.")
++    }
++
++    fun cancelOperation() {
++        operationJob?.cancel()
+     }
+ 
+     suspend fun writeLogsTo(uri: Uri) =
 diff --git a/app/src/main/kotlin/dev/dergoogler/mmrl/compat/worker/MMRLLifecycleService.kt b/app/src/main/kotlin/dev/dergoogler/mmrl/compat/worker/MMRLLifecycleService.kt
 index 497eca4978a9ffd1a00a31cc45a1e9e9b96072a6..ea12e218ac6d789c119f993365028e720f5fd41a 100644
 --- a/app/src/main/kotlin/dev/dergoogler/mmrl/compat/worker/MMRLLifecycleService.kt
@@ -1722,6 +3615,87 @@ index 497eca4978a9ffd1a00a31cc45a1e9e9b96072a6..ea12e218ac6d789c119f993365028e72
  
      @StringRes
      open val title: Int = 0
+diff --git a/compat/src/main/kotlin/com/dergoogler/mmrl/compat/PermissionCompat.kt b/compat/src/main/kotlin/com/dergoogler/mmrl/compat/PermissionCompat.kt
+index 5a5d5510ce657fe192374e068b14a1fb0382536a..69362f26d1343c2ddb06f41b278fb356b6ec8df2 100644
+--- a/compat/src/main/kotlin/com/dergoogler/mmrl/compat/PermissionCompat.kt
++++ b/compat/src/main/kotlin/com/dergoogler/mmrl/compat/PermissionCompat.kt
+@@ -55,16 +55,21 @@ object PermissionCompat {
+         }
+ 
+         val activity = context.findActivity()
+-        if (activity !is ActivityResultRegistryOwner) return
++        if (activity !is ActivityResultRegistryOwner) {
++            callback(state)
++            return
++        }
+ 
+         val activityResultRegistry = activity.activityResultRegistry
+         val key = UUID.randomUUID().toString()
+-        val launcher =
++        lateinit var launcher: androidx.activity.result.ActivityResultLauncher<Array<String>>
++        launcher =
+             activityResultRegistry.register(
+                 key,
+                 ActivityResultContracts.RequestMultiplePermissions(),
+-            ) { results ->
+-                callback(PermissionState(results))
++            ) { _ ->
++                launcher.unregister()
++                callback(checkPermissions(context, permissions))
+             }
+ 
+         launcher.launch(permissions.toTypedArray())
+diff --git a/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/BaseModuleManager.kt b/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/BaseModuleManager.kt
+index 79c633abe0863f511f9d471b5960bf181f391943..2aeb6e28866df146c885a1d75eb2f760a9af8dc6 100644
+--- a/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/BaseModuleManager.kt
++++ b/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/BaseModuleManager.kt
+@@ -33,8 +33,10 @@ abstract class BaseModuleManager : IModuleManager.Stub() {
+ 
+     override fun getModules() =
+         ExtFile(ModId.ADB_DIR, ModId.MODULES_DIR)
+-            .listFiles()
+-            .orEmpty()
++            .let { directory ->
++                if (!directory.exists()) emptyArray()
++                else checkNotNull(directory.listFiles()) { "Cannot read module inventory" }
++            }
+             .mapNotNull { dir ->
+                 val id = ModId(dir.name)
+                 id.readProps?.toModule()
+@@ -43,15 +45,11 @@ abstract class BaseModuleManager : IModuleManager.Stub() {
+     override fun getModuleById(id: ModId): LocalModule? = id.readProps?.toModule()
+ 
+     override fun getModuleInfo(zipPath: String): LocalModule? {
+-        val zipFile = ZipFile.Builder().setFile(zipPath).get()
+-        val entry = zipFile.getEntry(ModId.PROP_FILE) ?: return null
+-
+-        return zipFile.getInputStream(entry).use {
+-            it
+-                .bufferedReader()
+-                .readText()
+-                .let(::readProps)
+-                .toModule()
++        return ZipFile.Builder().setFile(zipPath).get().use { zipFile ->
++            val entry = zipFile.getEntry(ModId.PROP_FILE) ?: return null
++            zipFile.getInputStream(entry).bufferedReader().use { reader ->
++                readProps(reader.readText()).toModule()
++            }
+         }
+     }
+ 
+diff --git a/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/MagiskModuleManager.kt b/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/MagiskModuleManager.kt
+index 1d42c4514e7085660c63b1fe8b3c98408899cb98..d4d29d2f071f9512a9492f5757f2b73b3769249f 100644
+--- a/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/MagiskModuleManager.kt
++++ b/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/MagiskModuleManager.kt
+@@ -27,7 +27,7 @@ open class MagiskModuleManager : BaseModuleManager() {
+         callback: IModuleOpsCallback,
+     ) {
+         val dir = id.moduleDir
+-        if (!dir.exists()) callback.onFailure(id, null)
++        if (!dir.exists()) return callback.onFailure(id, null)
+ 
+         runCatching {
+             id.removeFile.apply { if (exists()) delete() }
 diff --git a/ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt b/ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt
 index 24aeab6e5dd199ed648a38a1e1f4d00e8f1e11f6..401fe358f5062c2a79040d4b58cb75ccf24c4baf 100644
 --- a/ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt

@@ -92,13 +92,16 @@ suspend fun TerminalEmulator.newSuperUserPty(
 
         try {
             coroutineScope {
-                val stdout = async { process.inputStream.consumeLines(this@newSuperUserPty) }
-                val stderr = async { process.errorStream.consumeLines(this@newSuperUserPty) }
-                val exitCode = runInterruptible { process.waitFor() }
-                stdout.await()
-                stderr.await()
-
-                check(exitCode == 0) { "Root command exited with code $exitCode" }
+                val stdout = async { runInterruptible { process.inputStream.consumeLines(this@newSuperUserPty) } }
+                val stderr = async { runInterruptible { process.errorStream.consumeLines(this@newSuperUserPty) } }
+                try {
+                    val exitCode = runInterruptible { process.waitFor() }
+                    stdout.await()
+                    stderr.await()
+                    check(exitCode == 0) { "Root command exited with code $exitCode" }
+                } finally {
+                    if (process.isAlive) process.destroyForcibly()
+                }
             }
             Result.success(Unit)
         } catch (cancelled: CancellationException) {

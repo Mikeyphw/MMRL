@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import timber.log.Timber
 
 @HiltAndroidApp
@@ -33,11 +34,29 @@ class App : Application() {
         NotificationUtils.init(this)
         NetworkUtils.setCacheDir(cacheDir)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            PlatformManager.isAliveFlow.collect { alive ->
+                if (alive) try {
+                    EntryPointAccessors.fromApplication(this@App, RepositoryRefreshEntryPoint::class.java).modulesRepository().getLocalAll()
+                } catch (error: Exception) {
+                    Timber.w(error, "Module operation reconciliation deferred")
+                }
+            }
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                com.dergoogler.mmrl.service.DownloadService.reconcile(this@App)
+            } catch (error: Exception) {
+                Timber.w(error, "Download reconciliation deferred")
+            }
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val preferences = EntryPointAccessors.fromApplication(this@App, RepositoryRefreshEntryPoint::class.java)
                     .userPreferencesRepository().data.first()
                 if (preferences.repositoryServiceEnabled) RepositoryService.start(this@App, preferences.autoUpdateReposInterval)
                 else RepositoryService.stop(this@App)
+                if (preferences.moduleServiceEnabled) com.dergoogler.mmrl.service.ModuleService.start(this@App, preferences.checkModuleUpdatesInterval)
+                else com.dergoogler.mmrl.service.ModuleService.stop(this@App)
             } catch (error: Exception) {
                 Timber.e(error, "Unable to restore repository refresh schedule")
             }

@@ -146,22 +146,14 @@ fun UpdatesScreen() {
             title = stringResource(id = R.string.page_modules),
         ) {
             SwitchItem(
-                checked = ModuleService.isActive,
+                checked = userPreferences.moduleServiceEnabled,
                 enabled = viewModel.isProviderAlive && ProviderService.isActive,
                 onChange = {
                     scope.launch {
                         if (it) {
-                            ModuleService.start(
-                                context,
-                                userPreferences.autoUpdateReposInterval,
-                            )
                             viewModel.setModuleServiceEnabled(true)
                             snackbarHost.showSnackbar(context.getString(R.string.module_service_started))
                         } else {
-                            ModuleService.stop(context)
-                            while (ModuleService.isActive) {
-                                delay(100)
-                            }
                             viewModel.setModuleServiceEnabled(false)
                             snackbarHost.showSnackbar(context.getString(R.string.module_service_stopped))
                         }
@@ -175,7 +167,7 @@ fun UpdatesScreen() {
             RadioDialogItem(
                 selection = userPreferences.checkModuleUpdatesInterval,
                 options = optionsOfHours,
-                enabled = viewModel.isProviderAlive && ModuleService.isActive && ProviderService.isActive,
+                enabled = viewModel.isProviderAlive && userPreferences.moduleServiceEnabled && ProviderService.isActive,
                 onConfirm = {
                     viewModel.setCheckModuleUpdatesInterval(it.value)
                 },

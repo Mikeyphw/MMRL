@@ -109,7 +109,7 @@ index 2ae18e4ef1d146184e7adc6e1dab0d746b2dfe7c..4659c996ce8913ff7de99ea46bac2809
      implementation("dev.chrisbanes.haze:haze:1.6.10")
      implementation("dev.chrisbanes.haze:haze-materials:1.6.10")
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-index b866338271cfa8edce292e0358d0343d236b9e3f..dd4d064f9950183154bd4ea36e62769ec224276f 100644
+index b866338271cfa8edce292e0358d0343d236b9e3f..7714231d55485d8e806e531278c1f651ff9ecb58 100644
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
 @@ -26,12 +26,12 @@
@@ -145,18 +145,47 @@ index b866338271cfa8edce292e0358d0343d236b9e3f..dd4d064f9950183154bd4ea36e62769e
                  <data android:scheme="https" />
                  <data android:host="mmrl.dev" />
                  <data android:pathPrefix="/repository" />
-@@ -148,10 +144,7 @@
+@@ -123,15 +119,9 @@
+         <activity
+             android:name="${__packageName__}.ui.activity.terminal.action.ActionActivity"
+             android:excludeFromRecents="true"
+-            android:exported="true"
++            android:exported="false"
+             android:label="@string/action_activity"
+-            android:taskAffinity="${applicationId}.ACTION">
+-            <intent-filter>
+-                <action android:name="android.intent.action.VIEW" />
+-
+-                <category android:name="android.intent.category.DEFAULT" />
+-            </intent-filter>
+-        </activity>
++            android:taskAffinity="${applicationId}.ACTION" />
+ 
+         <activity
+             android:name="${__packageName__}.ui.activity.CrashHandlerActivity"
+@@ -144,19 +134,12 @@
+         </activity>
+ 
+         <service
+-            android:name="${__packageName__}.service.DownloadService"
++            android:name="androidx.work.impl.foreground.SystemForegroundService"
              android:exported="false"
-             android:foregroundServiceType="dataSync" />
+-            android:foregroundServiceType="dataSync" />
++            android:foregroundServiceType="dataSync"
++            tools:node="merge" />
  
 -        <service
 -            android:name="${__packageName__}.service.RepositoryService"
 -            android:exported="false"
 -            android:foregroundServiceType="dataSync" />
-+
+ 
+-        <service
+-            android:name="${__packageName__}.service.ModuleService"
+-            android:exported="false"
+-            android:foregroundServiceType="dataSync" />
  
          <service
-             android:name="${__packageName__}.service.ModuleService"
+             android:name="${__packageName__}.service.ProviderService"
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/app/Const.kt b/app/src/main/kotlin/com/dergoogler/mmrl/app/Const.kt
 index 508b13a4a0da180dd778ef0cd26bbd735832c35c..8fcb21758cf230a8185edc66eeb307edef63ac5f 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/app/Const.kt

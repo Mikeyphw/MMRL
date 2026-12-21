@@ -1,6 +1,11 @@
 package com.dergoogler.mmrl.viewmodel
 
 import android.app.Application
+import android.content.Context
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.CancellationException
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.Composable
@@ -60,90 +65,71 @@ class BulkInstallViewModel
             bulkModulesFlow.value = listOf()
         }
 
+        /**
+         * Submit all items to the shared two-slot queue, not one network loop per caller.
+         * Preserve input order and launch install only if every requested artifact succeeded.
+         */
+        private var batchActive = false
+
         fun downloadMultiple(
+            context: Context,
             items: List<BulkModule>,
             onAllSuccess: (List<Uri>) -> Unit,
             onFailure: (Throwable) -> Unit,
         ) {
+            if (batchActive) return
+            batchActive = true
             viewModelScope.launch {
-                val downloadPath = File(userPreferencesRepository.data.first().downloadPath)
-
-                val downloadedFiles = mutableListOf<Uri>()
-                val exceptions = mutableListOf<Throwable>()
-
-                items.forEach {
-                    val item = it.versionItem
-
-                    val filename =
-                        Utils.getFilename(
-                            name = it.name,
-                            version = item.version,
-                            versionCode = item.versionCode,
-                            extension = "zip",
-                        )
-
-                    val task =
-                        DownloadService.TaskItem(
-                            key = item.hashCode(),
-                            url = item.zipUrl,
-                        sourceUrl = item.repoUrl,
-                        sourceProvenance = item.sourceProvenance,
-                        expectedModuleId = it.id,
-                            filename = filename,
-                            title = it.name,
-                            desc = item.versionDisplay,
-                        )
-
-                    val downloadDeferred = CompletableDeferred<Uri>()
-                    val listener =
-                        object : DownloadService.IDownloadListener {
-                            override fun getProgress(value: Float) {}
-
-                            override fun onFileExists() {
-                                Toast
-                                    .makeText(
+                try {
+                    require(items.isNotEmpty()) { "No modules selected" }
+                    DownloadService.ensurePermission(context)
+                    val path = userPreferencesRepository.data.first().downloadPath
+                    val results = supervisorScope {
+                        items.map { module ->
+                            async {
+                                val item = module.versionItem
+                                try {
+                                    Result.success(DownloadService.download(
                                         context,
-                                        context.getString(R.string.file_already_exists),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+                                        DownloadService.TaskItem(
+                                            key = DownloadService.key(item, module.id),
+                                            url = item.zipUrl,
+                                            sourceUrl = item.repoUrl,
+                                            sourceProvenance = item.sourceProvenance,
+                                            expectedModuleId = module.id,
+                                            filename = Utils.getFilename(module.name, item.version, item.versionCode, "zip"),
+                                            title = module.name,
+                                            desc = item.versionDisplay,
+                                        ),
+                                        path,
+                                    ))
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    Result.failure<Uri>(error)
+                                }
                             }
-
-                            override fun onSuccess() {
-                                val file = downloadPath.resolve(filename)
-                                downloadDeferred.complete(file.toUri())
-                            }
-
-                            override fun onFailure(e: Throwable) {
-                                downloadDeferred.completeExceptionally(e)
-                            }
-                        }
-
-                    try {
-                        DownloadService.start(
-                            context = context,
-                            task = task,
-                            listener = listener,
-                        )
-                        val file = downloadDeferred.await()
-                        downloadedFiles.add(file)
-                    } catch (e: Throwable) {
-                        exceptions.add(e)
-                        Timber.d(e)
+                        }.awaitAll()
                     }
-                }
-
-                if (exceptions.isEmpty()) {
-                    onAllSuccess(downloadedFiles)
-                } else {
-                    onFailure(exceptions.first())
+                    val failures = results.mapIndexedNotNull { index, result ->
+                        result.exceptionOrNull()?.let { "${items[index].name}: ${it.message ?: "Download failed"}" }
+                    }
+                    if (failures.isEmpty()) onAllSuccess(results.map { it.getOrThrow() })
+                    else onFailure(java.io.IOException("${failures.size}/${items.size} downloads failed: ${failures.joinToString("; ")}"))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    onFailure(error)
+                } finally {
+                    batchActive = false
                 }
             }
         }
 
         @Composable
-        fun getProgress(item: VersionItem): Float {
-            val progress by DownloadService
-                .getProgressByKey(item.hashCode())
+        fun getProgress(item: VersionItem, moduleId: String): Float {
+            val key = DownloadService.key(item, moduleId)
+            val progress by androidx.compose.runtime.remember(key) { DownloadService.getProgressByKey(key) }
                 .collectAsStateWithLifecycle(initialValue = 0f)
 
             return progress

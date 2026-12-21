@@ -159,12 +159,13 @@ fun ActionScreen(viewModel: ActionViewModel) =
             contentWindowInsets = WindowInsets.none,
         ) {
             Terminal(
+                emulator = viewModel.retainedEmulator,
                 modifier = Modifier
                     .hazeSource(LocalHazeState.current)
                     .padding(it)
             ) { emu ->
                 emu.setCursorStyle(TERMINAL_CURSOR_STYLE_NONE)
-                viewModel.onEmulatorCreated(emu)
+                Unit
             }
         }
     }

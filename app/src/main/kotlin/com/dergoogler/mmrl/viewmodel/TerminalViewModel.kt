@@ -20,6 +20,8 @@ import com.dergoogler.mmrl.repository.ModulesRepository
 import com.dergoogler.mmrl.utils.initPlatform
 import dev.mmrlx.terminal.TerminalEmulator
 import dev.mmrlx.terminal.appendLineOnMain
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,8 +44,11 @@ constructor(
 ) : MMRLViewModel(application, localRepository, modulesRepository, userPreferencesRepository) {
     protected val logs = mutableListOf<String>()
 
-    protected var emulator: TerminalEmulator? = null
-    protected val emulatorReady = CompletableDeferred<TerminalEmulator>()
+    val retainedEmulator = TerminalEmulator()
+    protected val emulatorReady = CompletableDeferred<TerminalEmulator>().apply { complete(retainedEmulator) }
+    var operationStarted by mutableStateOf(false)
+        private set
+    private var operationJob: Job? = null
 
     var event by mutableStateOf(Event.LOADING)
 
@@ -90,9 +95,32 @@ constructor(
         PlatformManager.moduleManager.reboot(reason)
     }
 
-    fun onEmulatorCreated(emu: TerminalEmulator) {
-        emulator = emu
-        emulatorReady.complete(emu)
+    fun launchOperation(block: suspend () -> Unit) {
+        if (operationStarted) return
+        operationStarted = true
+        operationJob = viewModelScope.launch {
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                event = Event.FAILED
+                throw cancelled
+            } catch (error: Exception) {
+                event = Event.FAILED
+                log(error.message ?: "Operation failed")
+                Timber.e(error)
+            }
+        }
+    }
+
+    fun restoreInterrupted() {
+        if (operationStarted) return
+        operationStarted = true
+        event = Event.FAILED
+        log("Previous operation was interrupted; it will not be replayed automatically.")
+    }
+
+    fun cancelOperation() {
+        operationJob?.cancel()
     }
 
     suspend fun writeLogsTo(uri: Uri) =

@@ -115,6 +115,7 @@ internal object GitHubArtifactArchivePolicy {
         outputNamePrefix: String,
         preferredEntryName: String? = null,
         forcedStrategy: GitHubArtifactStrategy = GitHubArtifactStrategy.AUTO,
+        checkActive: () -> Unit = {},
         score: (String) -> Int = ::candidateScore,
     ): GitHubArtifactMaterializedFile {
         ZipFile(archive).use { zip ->
@@ -141,7 +142,7 @@ internal object GitHubArtifactArchivePolicy {
                 GitHubArtifactStrategy.DIRECT_MODULE_ZIP,
                 GitHubArtifactStrategy.EXTRACTED_MODULE_LAYOUT,
                 -> {
-                    validateModuleZip(archive)
+                    validateModuleZip(archive, checkActive)
                     GitHubArtifactMaterializedFile(archive, analysis)
                 }
 
@@ -153,12 +154,10 @@ internal object GitHubArtifactArchivePolicy {
                     for (entry in candidates) {
                         val output = File.createTempFile("module-", ".zip", targetDirectory)
                         try {
-                            zip.getInputStream(entry).buffered().use { input ->
-                                output.outputStream().buffered().use { sink ->
-                                    extractedBytes = copyBounded(input, sink, MAX_MATERIALIZED_BYTES, extractedBytes)
-                                }
+                            output.outputStream().buffered().use { sink ->
+                                extractedBytes = copyEntryBounded(zip, entry, sink, extractedBytes, checkActive)
                             }
-                            validateModuleZip(output)
+                            validateModuleZip(output, checkActive)
                             return GitHubArtifactMaterializedFile(output, analysis.copy(selectedEntryName = entry.name))
                         } catch (error: java.util.zip.ZipException) {
                             output.delete()
@@ -172,8 +171,8 @@ internal object GitHubArtifactArchivePolicy {
                     }
                     if (forcedStrategy == GitHubArtifactStrategy.AUTO && !analysis.moduleRoot.isNullOrEmpty()) {
                         val output = File.createTempFile("module-", ".zip", targetDirectory)
-                        repackageModuleDirectory(zip, entries, analysis.moduleRoot, output)
-                        try { validateModuleZip(output) } catch (error: Throwable) { output.delete(); throw error }
+                        repackageModuleDirectory(zip, entries, analysis.moduleRoot, output, checkActive)
+                        try { validateModuleZip(output, checkActive) } catch (error: Throwable) { output.delete(); throw error }
                         GitHubArtifactMaterializedFile(output, analysis.copy(
                             strategy = GitHubArtifactStrategy.SINGLE_FOLDER_MODULE_LAYOUT,
                             selectedEntryName = analysis.moduleRoot,
@@ -184,8 +183,8 @@ internal object GitHubArtifactArchivePolicy {
                 GitHubArtifactStrategy.SINGLE_FOLDER_MODULE_LAYOUT -> {
                     val root = analysis.moduleRoot.orEmpty()
                     val output = File(targetDirectory, safeFileName("$outputNamePrefix-module.zip"))
-                    repackageModuleDirectory(zip, entries, root, output)
-                    try { validateModuleZip(output) } catch (error: Throwable) { output.delete(); throw error }
+                    repackageModuleDirectory(zip, entries, root, output, checkActive)
+                    try { validateModuleZip(output, checkActive) } catch (error: Throwable) { output.delete(); throw error }
                     GitHubArtifactMaterializedFile(output, analysis)
                 }
 
@@ -244,7 +243,7 @@ internal object GitHubArtifactArchivePolicy {
     }
 
     /** Check actual streamed expansion, not just declared ZIP sizes, before handing to an installer. */
-    internal fun validateModuleZip(file: File) {
+    internal fun validateModuleZip(file: File, checkActive: () -> Unit = {}) {
         ZipFile(file).use { zip ->
             val entries = zip.entries().asSequence().take(MAX_MATERIALIZED_ENTRIES + 1).toList()
             require(entries.size <= MAX_MATERIALIZED_ENTRIES) { "Module ZIP entry limit exceeded" }
@@ -253,13 +252,19 @@ internal object GitHubArtifactArchivePolicy {
             var total = 0L
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
             for (entry in entries.filterNot { it.isDirectory }) {
+                val crc = java.util.zip.CRC32()
+                var size = 0L
                 zip.getInputStream(entry).use { input ->
                     while (true) {
+                        checkActive()
                         val count = input.read(buffer)
                         if (count < 0) break
                         total = nextMaterializedBytes(total, count)
+                        size += count
+                        crc.update(buffer, 0, count)
                     }
                 }
+                require(entry.size == size && entry.crc == crc.value) { "ZIP entry integrity mismatch" }
             }
         }
     }
@@ -288,6 +293,7 @@ internal object GitHubArtifactArchivePolicy {
         entries: List<ZipEntry>,
         moduleRoot: String,
         output: File,
+        checkActive: () -> Unit,
     ) {
         output.delete()
         output.parentFile?.mkdirs()
@@ -299,13 +305,12 @@ internal object GitHubArtifactArchivePolicy {
                     .filter { it.name.trimStart('/').startsWith(moduleRoot) }
                     .forEach { entry ->
                         val relative = entry.name.trimStart('/').removePrefix(moduleRoot).trimStart('/')
-                        if (relative.isBlank() || !written.add(relative)) return@forEach
+                        if (relative.isBlank()) return@forEach
+                        require(written.add(relative)) { "Duplicate ZIP entry" }
                         require(written.size <= MAX_MATERIALIZED_ENTRIES) { "GitHub module layout contains too many entries" }
                         val targetEntry = ZipEntry(relative).apply { time = entry.time }
                         target.putNextEntry(targetEntry)
-                        zip.getInputStream(entry).buffered().use { input ->
-                            copiedBytes = copyBounded(input, target, MAX_MATERIALIZED_BYTES, copiedBytes)
-                        }
+                        copiedBytes = copyEntryBounded(zip, entry, target, copiedBytes, checkActive)
                         target.closeEntry()
                     }
             }
@@ -324,15 +329,29 @@ internal object GitHubArtifactArchivePolicy {
         return next
     }
 
+    private fun copyEntryBounded(
+        zip: ZipFile, entry: ZipEntry, output: java.io.OutputStream, initial: Long, checkActive: () -> Unit,
+    ): Long {
+        val crc = java.util.zip.CRC32()
+        val total = zip.getInputStream(entry).use { stream ->
+            val checked = java.util.zip.CheckedInputStream(stream, crc)
+            copyBounded(checked, output, MAX_MATERIALIZED_BYTES, initial, checkActive)
+        }
+        require(total - initial == entry.size && crc.value == entry.crc) { "ZIP entry integrity mismatch" }
+        return total
+    }
+
     private fun copyBounded(
         input: java.io.InputStream,
         output: java.io.OutputStream,
         limit: Long,
         initial: Long = 0L,
+        checkActive: () -> Unit = {},
     ): Long {
         var total = initial
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         while (true) {
+            checkActive()
             val count = input.read(buffer)
             if (count < 0) break
             if (count == 0) continue

@@ -152,7 +152,7 @@ private fun ModuleItem(
     val isBlacklisted by Blacklist.isBlacklisted(blacklist)
 
     val item = viewModel.getVersionItem(module)
-    val progress = viewModel.getProgress(item)
+    val progress = viewModel.getProgress(item, module.id.id)
 
     var open by remember { mutableStateOf(false) }
 
@@ -169,6 +169,7 @@ private fun ModuleItem(
         isProviderAlive = isProviderAlive,
         isBlacklisted = isBlacklisted,
         progress = progress,
+        onCancelDownload = { com.dergoogler.mmrl.service.DownloadService.cancelByKey(com.dergoogler.mmrl.service.DownloadService.key(item, module.id.id)) },
         indeterminate = ops.isOpsRunning,
         alpha =
             when (module.state) {

@@ -26,9 +26,9 @@ import dev.mmrlx.terminal.TerminalEmulator
 @Composable
 fun Terminal(
     modifier: Modifier = Modifier,
-    onEmulatorCreated: (TerminalEmulator) -> Unit,
+    emulator: TerminalEmulator = remember { TerminalEmulator() },
+    onEmulatorCreated: (TerminalEmulator) -> Unit = {},
 ) {
-    val emulator = remember { TerminalEmulator() }
     val lines by emulator.lines.collectAsState()
     val listState = rememberLazyListState()
     val contentColor = LocalContentColor.current

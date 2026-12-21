@@ -113,23 +113,22 @@ class ModulesViewModel
         private val versionItemCache = mutableStateMapOf<ModId, VersionItem?>()
 
         private val opsTasks = mutableStateListOf<ModId>()
-        private val opsCallback =
-            object : IModuleOpsCallback.Stub() {
-                override fun onSuccess(id: ModId) {
-                    viewModelScope.launch {
-                        modulesRepository.getLocal(id)
-                        opsTasks.remove(id)
-                    }
-                }
-
-                override fun onFailure(
-                    id: ModId,
-                    msg: String?,
-                ) {
-                    opsTasks.remove(id)
-                    Timber.w("$id: $msg")
+        private fun mutateModule(module: LocalModule, target: State, useShell: Boolean) {
+            if (opsTasks.contains(module.id)) return
+            opsTasks.add(module.id)
+            viewModelScope.launch {
+                try {
+                    com.dergoogler.mmrl.operation.ModuleStateMutation.execute(context, modulesRepository, module.id, target, useShell)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Timber.w(error, "Module state mutation failed")
+                    Toast.makeText(context, error.message ?: "Module state change failed", Toast.LENGTH_LONG).show()
+                } finally {
+                    opsTasks.remove(module.id)
                 }
             }
+        }
 
         init {
             Timber.d("ModulesViewModel init")
@@ -283,14 +282,10 @@ class ModulesViewModel
                 ModuleOps(
                     isOpsRunning = opsTasks.contains(module.id),
                     toggle = {
-                        opsTasks.add(module.id)
-                        PlatformManager.moduleManager
-                            .disable(module.id, useShell, opsCallback)
+                        mutateModule(module, State.DISABLE, useShell)
                     },
                     change = {
-                        opsTasks.add(module.id)
-                        PlatformManager.moduleManager
-                            .remove(module.id, useShell, opsCallback)
+                        mutateModule(module, State.REMOVE, useShell)
                     },
                 )
 
@@ -298,14 +293,10 @@ class ModulesViewModel
                 ModuleOps(
                     isOpsRunning = opsTasks.contains(module.id),
                     toggle = {
-                        opsTasks.add(module.id)
-                        PlatformManager.moduleManager
-                            .enable(module.id, useShell, opsCallback)
+                        mutateModule(module, State.ENABLE, useShell)
                     },
                     change = {
-                        opsTasks.add(module.id)
-                        PlatformManager.moduleManager
-                            .remove(module.id, useShell, opsCallback)
+                        mutateModule(module, State.REMOVE, useShell)
                     },
                 )
 
@@ -314,9 +305,7 @@ class ModulesViewModel
                     isOpsRunning = opsTasks.contains(module.id),
                     toggle = {},
                     change = {
-                        opsTasks.add(module.id)
-                        PlatformManager.moduleManager
-                            .enable(module.id, useShell, opsCallback)
+                        mutateModule(module, State.ENABLE, useShell)
                     },
                 )
 
@@ -357,72 +346,49 @@ class ModulesViewModel
             return item
         }
 
+        private val activeDownloads = mutableSetOf<String>()
+
         fun downloader(
             context: Context,
             module: LocalModule,
             item: VersionItem,
-            onSuccess: (File) -> Unit,
+            onSuccess: (android.net.Uri) -> Unit,
         ) {
+            val key = DownloadService.key(item, module.id.id)
+            if (!activeDownloads.add(key)) return
             viewModelScope.launch {
-                val downloadPath =
-                    userPreferencesRepository.data
-                        .first()
-                        .downloadPath
-
-                val filename =
-                    Utils.getFilename(
-                        name = module.name,
-                        version = item.version,
-                        versionCode = item.versionCode,
-                        extension = "zip",
+                try {
+                    DownloadService.ensurePermission(context)
+                    val uri = DownloadService.download(
+                        context,
+                        DownloadService.TaskItem(
+                            key = DownloadService.key(item, module.id.id),
+                            url = item.zipUrl,
+                            sourceUrl = item.repoUrl,
+                            sourceProvenance = item.sourceProvenance,
+                            expectedModuleId = module.id.toString(),
+                            filename = Utils.getFilename(module.name, item.version, item.versionCode, "zip"),
+                            title = module.name,
+                            desc = item.versionDisplay,
+                        ),
+                        userPreferencesRepository.data.first().downloadPath,
                     )
-
-                val task =
-                    DownloadService.TaskItem(
-                        key = item.hashCode(),
-                        url = item.zipUrl,
-                        sourceUrl = item.repoUrl,
-                        sourceProvenance = item.sourceProvenance,
-                        expectedModuleId = module.id.toString(),
-                        filename = filename,
-                        title = module.name,
-                        desc = item.versionDisplay,
-                    )
-
-                val listener =
-                    object : DownloadService.IDownloadListener {
-                        override fun getProgress(value: Float) {}
-
-                        override fun onFileExists() {
-                            Toast
-                                .makeText(
-                                    context,
-                                    context.getString(R.string.file_already_exists),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                        }
-
-                        override fun onSuccess() {
-                            onSuccess(File(downloadPath).resolve(filename))
-                        }
-
-                        override fun onFailure(e: Throwable) {
-                            Timber.d(e)
-                        }
-                    }
-
-                DownloadService.start(
-                    context = context,
-                    task = task,
-                    listener = listener,
-                )
+                    onSuccess(uri)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Timber.w(error, "Module download failed")
+                    Toast.makeText(context, error.message ?: "Download failed", Toast.LENGTH_LONG).show()
+                } finally {
+                    activeDownloads.remove(key)
+                }
             }
         }
 
         @Composable
-        fun getProgress(item: VersionItem?): Float {
-            val progress by DownloadService
-                .getProgressByKey(item.hashCode())
+        fun getProgress(item: VersionItem?, moduleId: String): Float {
+            val key = DownloadService.key(item, moduleId)
+            val progress by androidx.compose.runtime.remember(key) { DownloadService.getProgressByKey(key) }
                 .collectAsStateWithLifecycle(initialValue = 0f)
 
             return progress

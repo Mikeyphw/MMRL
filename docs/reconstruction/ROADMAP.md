@@ -8,12 +8,12 @@ Retain root module management, native GitHub and KernelSU-style sources, reliabl
 | OV01 | Independent identity, dependency availability, hosted baseline | CI_PASSED / MERGED |
 | OV02 | Hybrid patch reconstruction, ownership, exact intermediate/final trees, CI | CI_PASSED / MERGED |
 | OV03 | Module identity, provenance, network foundations | CI_PASSED / MERGED |
-| OV04 | Native and KernelSU catalog adapter compatibility | IN_PROGRESS / HOSTED CHECKS PENDING |
-| OV05 | Native GitHub release and nightly sources, selection and artifact policies | IN_PROGRESS / HOSTED CHECKS PENDING |
-| OV06 | Refresh, cached fallback, partial failure and scheduling | IN_PROGRESS / HOSTED CHECKS PENDING |
-| OV07 | Atomic downloads, verification, publication and reuse | PLANNED |
-| OV08 | Two-slot queue, progress, cancellation and batch results | PLANNED |
-| OV09 | Background execution, crash/reboot reconciliation, durable active state | PLANNED |
+| OV04 | Native and KernelSU catalog adapter compatibility | CI_PASSED / MERGED |
+| OV05 | Native GitHub release and nightly sources, selection and artifact policies | CI_PASSED / MERGED |
+| OV06 | Refresh, cached fallback, partial failure and scheduling | CI_PASSED / MERGED |
+| OV07 | Atomic downloads, verification, publication and reuse | HOSTED VERIFICATION PENDING |
+| OV08 | Two-slot queue, progress, cancellation and batch results | HOSTED VERIFICATION PENDING |
+| OV09 | Background execution, crash/reboot reconciliation, durable active state | HOSTED / DEVICE VERIFICATION PENDING |
 | OV10 | Update policies across all sources and operations | PLANNED |
 | OV11 | Module inventory snapshots and accurate comparison | PLANNED |
 | OV12 | Unified browser domain and cross-source deduplication | PLANNED |
