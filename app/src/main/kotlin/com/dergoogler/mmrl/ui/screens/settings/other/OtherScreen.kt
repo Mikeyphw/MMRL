@@ -1,6 +1,15 @@
 package com.dergoogler.mmrl.ui.screens.settings.other
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import com.dergoogler.mmrl.github.GitHubTokenStore
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import com.dergoogler.mmrl.R
@@ -28,6 +37,9 @@ fun OtherScreen() {
     val viewModel = LocalSettings.current
     val userPreferences = LocalUserPreferences.current
 
+    val tokenStore = remember(context) { GitHubTokenStore(context) }
+    var tokenSaved by remember { mutableStateOf(tokenStore.hasToken()) }
+    var tokenRevision by remember { mutableStateOf(0) }
     SettingsScaffold(
         title = R.string.settings_other,
     ) {
@@ -42,6 +54,29 @@ fun OtherScreen() {
         ) {
             Title(R.string.settings_doh)
             Description(R.string.settings_doh_desc)
+        }
+
+        key(tokenRevision) {
+            TextEditDialogItem(
+                value = "",
+                strict = false,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                onConfirm = { token ->
+                    try {
+                        tokenStore.saveToken(token)
+                        tokenSaved = tokenStore.hasToken()
+                        scope.launch { snackbarHost.showSnackbar(if (tokenSaved) "GitHub token saved" else "GitHub token cleared") }
+                    } catch (_: Exception) {
+                        scope.launch { snackbarHost.showSnackbar("Unable to save GitHub token securely") }
+                    } finally {
+                        tokenRevision++
+                    }
+                },
+            ) {
+                Title("GitHub API token")
+                Description(if (tokenSaved) "Token configured. Save an empty value to clear it." else "Optional for private repositories; required for Actions artifacts.")
+            }
         }
 
         SwitchItem(

@@ -31,6 +31,88 @@ index 3c1780ee404a76be4dfa3b5c31bc5d64d073daa2..a6536faca8290cb9e738472717b464f8
  
  An app for managing, sharing, and exploring Magisk modules across repositories.
  
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/App.kt b/app/src/main/kotlin/com/dergoogler/mmrl/App.kt
+index bef8e5b71190a14c881088a81135f71d8f39d6cc..7b386ba5eca1b50d7de5ff818483ea8c2656b6f1 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/App.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/App.kt
+@@ -8,6 +8,15 @@ import com.dergoogler.mmrl.platform.PlatformManager
+ import com.toxicbakery.logging.Arbor
+ import com.toxicbakery.logging.LogCatSeedling
+ import dagger.hilt.android.HiltAndroidApp
++import dagger.hilt.android.EntryPointAccessors
++import com.dergoogler.mmrl.service.RepositoryRefreshEntryPoint
++import com.dergoogler.mmrl.service.RepositoryService
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.flow.first
++import timber.log.Timber
+ 
+ @HiltAndroidApp
+ class App : Application() {
+@@ -23,6 +32,16 @@ class App : Application() {
+ 
+         NotificationUtils.init(this)
+         NetworkUtils.setCacheDir(cacheDir)
++        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
++            try {
++                val preferences = EntryPointAccessors.fromApplication(this@App, RepositoryRefreshEntryPoint::class.java)
++                    .userPreferencesRepository().data.first()
++                if (preferences.repositoryServiceEnabled) RepositoryService.start(this@App, preferences.autoUpdateReposInterval)
++                else RepositoryService.stop(this@App)
++            } catch (error: Exception) {
++                Timber.e(error, "Unable to restore repository refresh schedule")
++            }
++        }
+     }
+ 
+     companion object {
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/database/AppDatabase.kt b/app/src/main/kotlin/com/dergoogler/mmrl/database/AppDatabase.kt
+index 97ebfae8a3b12f6e0851464c7999ce19adb73906..f46c5fa6df8cf0d41c7b9cdf4f934481642bf8ce 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/database/AppDatabase.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/database/AppDatabase.kt
+@@ -5,6 +5,8 @@ import androidx.room.Database
+ import androidx.room.Room
+ import androidx.room.RoomDatabase
+ import androidx.room.TypeConverters
++import androidx.room.migration.Migration
++import androidx.sqlite.db.SupportSQLiteDatabase
+ import com.dergoogler.mmrl.database.dao.BlacklistDao
+ import com.dergoogler.mmrl.database.dao.JoinDao
+ import com.dergoogler.mmrl.database.dao.LocalDao
+@@ -28,7 +30,7 @@ import dev.dergoogler.mmrl.compat.Converters
+         LocalModuleEntity::class,
+         BlacklistEntity::class,
+     ],
+-    version = 15,
++    version = 16,
+ )
+ @TypeConverters(Converters::class)
+ abstract class AppDatabase : RoomDatabase() {
+@@ -45,6 +47,13 @@ abstract class AppDatabase : RoomDatabase() {
+     abstract fun blacklistDao(): BlacklistDao
+ 
+     companion object {
++        internal val MIGRATION_15_16 = object : Migration(15, 16) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                db.execSQL("ALTER TABLE versions ADD COLUMN size INTEGER")
++                db.execSQL("ALTER TABLE versions ADD COLUMN sourceProvenance TEXT")
++            }
++        }
++
+         /**
+          * Only migrate data for [Repo] and [LocalModuleUpdatable]
+          */
+@@ -54,7 +63,7 @@ abstract class AppDatabase : RoomDatabase() {
+                     context,
+                     AppDatabase::class.java,
+                     "mmrl_v2",
+-                ).fallbackToDestructiveMigration()
++                ).addMigrations(MIGRATION_15_16).fallbackToDestructiveMigration()
+                 .build()
+     }
+ }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/database/dao/JoinDao.kt b/app/src/main/kotlin/com/dergoogler/mmrl/database/dao/JoinDao.kt
 index 8cc56b878db9d8d618ed4765da96abe6be330cd6..fd0634a66c04f8dc06b4d082e611704c1ccb18e4 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/database/dao/JoinDao.kt
@@ -67,6 +149,50 @@ index 8cc56b878db9d8d618ed4765da96abe6be330cd6..fd0634a66c04f8dc06b4d082e611704c
      )
      suspend fun getVersionByIdAndUrl(
          id: String,
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/database/dao/VersionDao.kt b/app/src/main/kotlin/com/dergoogler/mmrl/database/dao/VersionDao.kt
+index 3038f524a8a82f943369bd1a8e5417e03be05c86..5faf557982a061e0287b0bc3fe0823df24c33243 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/database/dao/VersionDao.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/database/dao/VersionDao.kt
+@@ -8,6 +8,9 @@ import com.dergoogler.mmrl.database.entity.VersionItemEntity
+ 
+ @Dao
+ interface VersionDao {
++    @Query("SELECT * FROM versions WHERE id = :id AND repoUrl = :repoUrl ORDER BY versionCode DESC")
++    suspend fun getByIdAndUrl(id: String, repoUrl: String): List<VersionItemEntity>
++
+     @Insert(onConflict = OnConflictStrategy.REPLACE)
+     suspend fun insert(list: List<VersionItemEntity>)
+ 
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/database/entity/Version.kt b/app/src/main/kotlin/com/dergoogler/mmrl/database/entity/Version.kt
+index 1804092bb875c84999284af3bb54e51b970c0ba0..eb47df7bd533e968036ca2d7c9c94e2e175c0dca 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/database/entity/Version.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/database/entity/Version.kt
+@@ -12,6 +12,8 @@ data class VersionItemEntity(
+     val versionCode: Int,
+     val zipUrl: String,
+     val changelog: String,
++    val size: Int? = null,
++    val sourceProvenance: String? = null,
+ ) {
+     constructor(
+         original: VersionItem,
+@@ -25,6 +27,8 @@ data class VersionItemEntity(
+         versionCode = original.versionCode,
+         zipUrl = original.zipUrl,
+         changelog = original.changelog,
++        size = original.size,
++        sourceProvenance = original.sourceProvenance,
+     )
+ 
+     fun toItem() =
+@@ -35,5 +39,7 @@ data class VersionItemEntity(
+             versionCode = versionCode,
+             zipUrl = zipUrl,
+             changelog = changelog,
++            size = size,
++            sourceProvenance = sourceProvenance,
+         )
+ }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/model/json/UpdateJson.kt b/app/src/main/kotlin/com/dergoogler/mmrl/model/json/UpdateJson.kt
 index 69d8dfdb99a44c262e4392aab8884d6528fdcb0e..4c06c11e27d0e8dddb07c9a05e7173050ce619bc 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/model/json/UpdateJson.kt
@@ -130,6 +256,18 @@ index 3b91267a7319604d7443c1e014759f48184290d4..f7d0699dd976b536f3bf95115828d77f
      companion object {
          fun example() =
              OnlineModule(
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/model/online/VersionItem.kt b/app/src/main/kotlin/com/dergoogler/mmrl/model/online/VersionItem.kt
+index 6f53c197c8877b3aef55198acdefce34666b9350..6d0597acd0a4002443fc98297f2c623501fc6324 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/model/online/VersionItem.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/model/online/VersionItem.kt
+@@ -18,6 +18,7 @@ data class VersionItem(
+     val zipUrl: String,
+     val size: Int? = null,
+     val changelog: String = "",
++    @Json(ignore = true) val sourceProvenance: String? = null,
+ ) {
+     val versionDisplay get() = Utils.getVersionDisplay(version, versionCode)
+     val hasSize = size != null
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/model/state/OnlineState.kt b/app/src/main/kotlin/com/dergoogler/mmrl/model/state/OnlineState.kt
 index 9e11936e36414d3931e7b82cf093f1b98f415db0..6f2522091ce194c5d88e726cd9c6e0d300bf5e2f 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/model/state/OnlineState.kt
@@ -145,7 +283,7 @@ index 9e11936e36414d3931e7b82cf093f1b98f415db0..6f2522091ce194c5d88e726cd9c6e0d3
              val updatable =
                  local !== null &&
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/network/NetworkUtils.kt b/app/src/main/kotlin/com/dergoogler/mmrl/network/NetworkUtils.kt
-index d141819a4453a313d4e8fea8a919c8c51c7041f5..42ef8b124a626adc576d6c29703415518dd52405 100644
+index d141819a4453a313d4e8fea8a919c8c51c7041f5..3ed2d7202b0c175a1546380936ac872b996eec23 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/network/NetworkUtils.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/network/NetworkUtils.kt
 @@ -3,8 +3,7 @@ package com.dergoogler.mmrl.network
@@ -240,13 +378,12 @@ index d141819a4453a313d4e8fea8a919c8c51c7041f5..42ef8b124a626adc576d6c2970341551
      }
  
      fun createRetrofit(): Retrofit.Builder {
-@@ -83,27 +87,24 @@ object NetworkUtils {
+@@ -83,27 +87,40 @@ object NetworkUtils {
              .client(client)
      }
  
 -    suspend inline fun <reified T> request(
-+    suspend fun <T> request(
-         url: String,
+-        url: String,
 -        crossinline get: (ResponseBody, Headers) -> T,
 -    ) = withContext(Dispatchers.IO) {
 -        runRequest(get = get) {
@@ -258,11 +395,28 @@ index d141819a4453a313d4e8fea8a919c8c51c7041f5..42ef8b124a626adc576d6c2970341551
 -                    .build()
 -
 -            client.newCall(request).execute()
--        }
++    private fun githubRequest(url: String, token: String?, accept: String): Request {
++        val builder = Request.Builder().url(url)
++        val uri = java.net.URI(url)
++        if (NetworkPolicy.isHttpsUrl(url) && uri.host.equals("api.github.com", true) &&
++            (uri.port == -1 || uri.port == 443)) {
++            builder.header("Accept", accept)
++            builder.header("X-GitHub-Api-Version", "2022-11-28")
++            token?.trim()?.takeIf(String::isNotBlank)?.let {
++                builder.header("Authorization", "Bearer $it")
++                builder.cacheControl(okhttp3.CacheControl.Builder().noCache().noStore().build())
++            }
+         }
++        return builder.build()
++    }
++
++    suspend fun <T> request(
++        url: String,
++        githubToken: String? = null,
 +        get: (ResponseBody, Headers) -> T,
 +    ): Result<T> = try {
 +        require(NetworkPolicy.isHttpsUrl(url)) { "Network request requires an HTTPS URL without credentials" }
-+        val request = Request.Builder().url(url).build()
++        val request = githubRequest(url, githubToken, "application/vnd.github+json")
 +        createOkHttpClient().newCall(request).awaitResult(get)
 +    } catch (cancelled: CancellationException) {
 +        throw cancelled
@@ -279,7 +433,7 @@ index d141819a4453a313d4e8fea8a919c8c51c7041f5..42ef8b124a626adc576d6c2970341551
              },
          )
  
-@@ -117,7 +118,7 @@ object NetworkUtils {
+@@ -117,7 +134,7 @@ object NetworkUtils {
                          .build()
                          .adapter<T>()
  
@@ -288,7 +442,7 @@ index d141819a4453a313d4e8fea8a919c8c51c7041f5..42ef8b124a626adc576d6c2970341551
              }
  
          if (result.isSuccess) {
-@@ -125,33 +126,35 @@ object NetworkUtils {
+@@ -125,33 +142,36 @@ object NetworkUtils {
              if (json != null) return Result.success(json)
          }
  
@@ -314,9 +468,10 @@ index d141819a4453a313d4e8fea8a919c8c51c7041f5..42ef8b124a626adc576d6c2970341551
 -
 -            val progress = (finished * 1.0 / all).toFloat()
 -            onProgress(progress)
++        githubToken: String? = null,
 +    ) = output.use { sink ->
 +        if (!NetworkPolicy.isHttpsUrl(url)) return@use Result.failure(IllegalArgumentException("Download requires an HTTPS URL"))
-+        val call = createOkHttpClient().newCall(Request.Builder().url(url).build())
++        val call = createOkHttpClient().newCall(githubRequest(url, githubToken, "application/octet-stream"))
 +        call.timeout().timeout(30, TimeUnit.MINUTES)
 +        call.awaitResult { body, headers ->
 +            val buffer = ByteArray(8192)
@@ -437,7 +592,7 @@ index b67d765ea6032ec055ea45b32f18a7b1c90cf544..3edab2d63ca67c763820301d2046741f
          Result.failure(e)
      }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt b/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt
-index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..90889c667b09a76d6628b18a791df319dec0d2f1 100644
+index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..3653a0f39bc15503205161dad22d8b5b7869c8e1 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/repository/LocalRepository.kt
 @@ -1,5 +1,7 @@
@@ -526,7 +681,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..90889c667b09a76d6628b18a791df319
              }
  
          suspend fun getOnlineAllByUrl(url: String) =
-@@ -205,10 +173,24 @@ class LocalRepository
+@@ -205,10 +173,29 @@ class LocalRepository
              id: String,
              repoUrl: String,
          ) = withContext(Dispatchers.IO) {
@@ -535,12 +690,17 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..90889c667b09a76d6628b18a791df319
 +        }
 +
 +        /** Persist metadata and all source-owned rows together, or retain the prior catalog. */
-+        suspend fun replaceCatalog(repo: Repo, catalog: ModulesJson, allowCreate: Boolean = false) = database.withTransaction {
++        suspend fun replaceCatalog(repo: Repo, catalog: ModulesJson, allowCreate: Boolean = false, complete: Boolean = true) = database.withTransaction {
 +            val current = repoDao.getAll().firstOrNull { it.url == repo.url }
 +            check(current != null || allowCreate) { "Repository was removed before refresh completed" }
-+            repoDao.insert((current ?: repo).copy(catalog))
++            val previous = if (complete) emptyList() else onlineDao.getAllByUrl(repo.url).map {
++                it.toModule(versionDao.getByIdAndUrl(it.id, repo.url).map { version -> version.toItem() })
++            }
++            val merged = mergePartialCatalog(previous, catalog.modules, complete)
++            val effective = catalog.copy(modules = merged)
++            repoDao.insert((current ?: repo).copy(effective))
 +            deleteOnlineByUrl(repo.url)
-+            insertOnline(catalog.modules, repo.url)
++            insertOnline(merged, repo.url)
 +        }
 +
 +        suspend fun removeCatalog(repo: Repo) = database.withTransaction {
@@ -553,7 +713,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..90889c667b09a76d6628b18a791df319
              list: List<OnlineModule>,
              repoUrl: String,
          ) = withContext(Dispatchers.IO) {
-@@ -236,7 +218,7 @@ class LocalRepository
+@@ -236,7 +223,7 @@ class LocalRepository
              )
          }
  
@@ -563,12 +723,17 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..90889c667b09a76d6628b18a791df319
                  versionDao.deleteByUrl(repoUrl)
                  onlineDao.deleteByUrl(repoUrl)
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt b/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
-index f81edcdbf8a68be3b467385a82bfad7fd05db025..155ea079dd3090e49f55f8db2aaa1cbe21b810ee 100644
+index f81edcdbf8a68be3b467385a82bfad7fd05db025..f47bb6877571a5804af55a6e0cbc805ab51b1363 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
-@@ -1,11 +1,12 @@
+@@ -1,11 +1,17 @@
  package com.dergoogler.mmrl.repository
  
++import android.content.Context
++import dagger.hilt.android.qualifiers.ApplicationContext
++import com.dergoogler.mmrl.github.GitHubTokenStore
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
  import com.dergoogler.mmrl.database.entity.Repo
 +import com.dergoogler.mmrl.network.NetworkPolicy
  import com.dergoogler.mmrl.network.runRequest
@@ -580,7 +745,19 @@ index f81edcdbf8a68be3b467385a82bfad7fd05db025..155ea079dd3090e49f55f8db2aaa1cbe
  import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.withContext
  import timber.log.Timber
-@@ -42,20 +43,17 @@ class ModulesRepository
+@@ -17,7 +23,11 @@ class ModulesRepository
+     @Inject
+     constructor(
+         private val localRepository: LocalRepository,
++        @ApplicationContext context: Context,
+     ) {
++        private val githubTokenStore = GitHubTokenStore(context)
++        private val refreshMutex = Mutex()
++
+         suspend fun getLocalAll() =
+             withContext(Dispatchers.IO) {
+                 with(PlatformManager.moduleManager.modules) {
+@@ -42,20 +52,20 @@ class ModulesRepository
                      getRepo(it)
                  }
  
@@ -599,32 +776,123 @@ index f81edcdbf8a68be3b467385a82bfad7fd05db025..155ea079dd3090e49f55f8db2aaa1cbe
 -                    )
 -                }.onFailure {
 -                    Timber.e(it, "getRepo: ${repo.url}")
++                refreshMutex.withLock {
 +                try {
-+                    val catalog = RepositorySourceLoader.load(repo.url).getOrThrow()
-+                    localRepository.replaceCatalog(repo, catalog, allowCreate)
-+                    Result.success(catalog)
++                    val generation = RepositorySourceLoader.loadGeneration(repo.url, githubTokenStore.getToken()).getOrThrow()
++                    localRepository.replaceCatalog(repo, generation.catalog, allowCreate, generation.complete)
++                    if (!generation.complete) Result.failure(IllegalStateException("Partial catalog refresh: ${generation.failures} entries unavailable; cached modules retained"))
++                    else Result.success(generation.catalog)
 +                } catch (cancelled: CancellationException) {
 +                    throw cancelled
 +                } catch (error: Exception) {
 +                    Timber.e("getRepo failed: %s (%s)", NetworkPolicy.safeRequestOrigin(repo.url), error.javaClass.simpleName)
 +                    Result.failure(error)
++                }
                  }
              }
  
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/service/DownloadService.kt b/app/src/main/kotlin/com/dergoogler/mmrl/service/DownloadService.kt
-index 0b9c484335599627ada89a347f351a0bcecdef4f..67a262938a1fa7a5624731879a5514b8649603a8 100644
+index 0b9c484335599627ada89a347f351a0bcecdef4f..1d11c807ea92642c112ba316b253d9033d7837ec 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/service/DownloadService.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/service/DownloadService.kt
-@@ -16,7 +16,7 @@ import com.dergoogler.mmrl.R
+@@ -4,6 +4,10 @@ import android.Manifest
+ import android.annotation.SuppressLint
+ import android.app.Notification
+ import android.content.Context
++import android.content.ContentValues
++import android.provider.MediaStore
++import android.os.Environment
++import java.nio.file.Files
+ import android.content.Intent
+ import android.os.Build
+ import android.os.Parcelable
+@@ -16,7 +20,14 @@ import com.dergoogler.mmrl.R
  import com.dergoogler.mmrl.app.Const
  import com.dergoogler.mmrl.app.utils.NotificationUtils
  import com.dergoogler.mmrl.compat.MediaStoreCompat.createDownloadUri
 -import com.dergoogler.mmrl.compat.NetworkCompat
 +import com.dergoogler.mmrl.network.NetworkUtils
++import com.dergoogler.mmrl.github.GitHubTokenStore
++import com.dergoogler.mmrl.github.GitHubArtifactArchivePolicy
++import com.dergoogler.mmrl.github.GitHubSourceSpec
++import com.dergoogler.mmrl.github.GitHubArtifactStrategy
++import com.dergoogler.mmrl.model.ModuleIdentity
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.withContext
  import com.dergoogler.mmrl.compat.PermissionCompat
  import com.dergoogler.mmrl.datastore.UserPreferencesRepository
  import com.dergoogler.mmrl.ext.parcelable
-@@ -137,8 +137,8 @@ class DownloadService : LifecycleService() {
+@@ -91,6 +102,21 @@ class DownloadService : LifecycleService() {
+             val downloadPath = userPreferences.downloadPath
+             val file = File(downloadPath, item.filename)
+ 
++            val githubSource = runCatching { GitHubSourceSpec.fromSourceUrl(item.sourceUrl) }.getOrNull()
++            val githubArtifact = GitHubArtifactArchivePolicy.isActionsArtifactArchive(item.url)
++            val githubDownload = githubSource != null || githubArtifact ||
++                item.sourceProvenance?.startsWith("mode=") == true
++            if (githubDownload && (item.filename != file.name || file.name in setOf(".", "..") ||
++                    !file.canonicalFile.toPath().startsWith(Const.PUBLIC_DOWNLOADS.canonicalFile.toPath()) ||
++                    tasks.any { it.filename == item.filename })) {
++                listeners[item]?.onFailure(IllegalArgumentException("Unsafe or busy download destination"))
++                return@launch
++            }
++            if (file.exists() && githubDownload) {
++                // Never reuse an unqualified existing file for a GitHub source.
++                listeners[item]?.onFailure(IllegalStateException("A file already exists at the download destination; choose a different name or remove it first"))
++                return@launch
++            }
+             if (file.exists()) {
+                 Timber.d("File already exists: ${file.absolutePath}")
+                 listeners[item]?.onFileExists()
+@@ -123,6 +149,47 @@ class DownloadService : LifecycleService() {
+                     }
+                 }
+ 
++            if (githubDownload) {
++                tasks.add(item)
++                try {
++                    val token = GitHubTokenStore(this@DownloadService).getToken()
++                    val temporary = withContext(Dispatchers.IO) {
++                        java.nio.file.Files.createTempDirectory(cacheDir.toPath(), "github-download-").toFile()
++                    }
++                    try {
++                        val archive = File(temporary, "download.zip")
++                        NetworkUtils.downloader(item.url, archive.outputStream(), listener::getProgress, token).getOrThrow()
++                        val prepared = withContext(Dispatchers.IO) {
++                            if (githubArtifact) GitHubArtifactArchivePolicy.materializeModuleZip(
++                                archive, temporary, "module", forcedStrategy = githubSource?.artifactStrategy ?: GitHubArtifactStrategy.AUTO,
++                            ).file else {
++                                GitHubArtifactArchivePolicy.validateModuleZip(archive)
++                                archive
++                            }
++                        }
++                        withContext(Dispatchers.IO) {
++                            item.expectedModuleId?.let { expected ->
++                                val actual = GitHubArtifactArchivePolicy.moduleProperties(prepared)["id"]
++                                require(actual != null && ModuleIdentity.isSafeId(actual) && ModuleIdentity.matches(actual, expected)) {
++                                    "Downloaded ZIP does not match the selected module identity"
++                                }
++                            }
++                            publishVerifiedGitHubZip(prepared, file)
++
++                        }
++                        listener.onSuccess()
++                    } finally {
++                        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { temporary.deleteRecursively() }
++                    }
++                } catch (cancelled: CancellationException) {
++                    tasks.remove(item)
++                    throw cancelled
++                } catch (error: Exception) {
++                    listener.onFailure(error)
++                }
++                return@launch
++            }
++
+             val output =
+                 try {
+                     val uri =
+@@ -137,8 +204,8 @@ class DownloadService : LifecycleService() {
                  }
  
              tasks.add(item)
@@ -635,7 +903,60 @@ index 0b9c484335599627ada89a347f351a0bcecdef4f..67a262938a1fa7a5624731879a5514b8
                      url = item.url,
                      output = output,
                      onProgress = listener::getProgress,
-@@ -162,7 +162,7 @@ class DownloadService : LifecycleService() {
+@@ -151,6 +218,52 @@ class DownloadService : LifecycleService() {
+         return super.onStartCommand(intent, flags, startId)
+     }
+ 
++    /** A new GitHub module appears at the requested path only after verified content is copied. */
++    private fun publishVerifiedGitHubZip(prepared: File, file: File) {
++        check(!file.exists()) { "Download destination already exists" }
++        if (Build.VERSION.SDK_INT >= 29) {
++            val relative = Environment.DIRECTORY_DOWNLOADS + "/" +
++                file.parentFile!!.toRelativeString(Const.PUBLIC_DOWNLOADS).trim('/').let { if (it.isEmpty()) "" else "$it/" }
++            val values = ContentValues().apply {
++                put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
++                put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
++                put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
++                put(MediaStore.MediaColumns.IS_PENDING, 1)
++            }
++            val uri = checkNotNull(contentResolver.insert(
++                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values,
++            )) { "Cannot create pending download" }
++            try {
++                checkNotNull(contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)).use { cursor ->
++                    check(cursor.moveToFirst() && cursor.getString(0) == file.name && cursor.getString(1) == relative) {
++                        "Download destination collision"
++                    }
++                }
++                checkNotNull(contentResolver.openOutputStream(uri, "w")).use { output ->
++                    prepared.inputStream().use { it.copyTo(output) }
++                }
++                check(contentResolver.update(uri, ContentValues().apply {
++                    put(MediaStore.MediaColumns.IS_PENDING, 0)
++                }, null, null) == 1) { "Cannot publish download" }
++            } catch (error: Throwable) {
++                contentResolver.delete(uri, null, null)
++                throw error
++            }
++        } else {
++            val parent = checkNotNull(file.parentFile)
++            check(parent.isDirectory || parent.mkdirs()) { "Cannot create download directory" }
++            val holding = Files.createTempFile(parent.toPath(), ".mmrl-", ".tmp")
++            try {
++                holding.toFile().outputStream().use { output ->
++                    prepared.inputStream().use { it.copyTo(output) }
++                }
++                Files.move(holding, file.toPath())
++            } finally {
++                Files.deleteIfExists(holding)
++            }
++        }
++    }
++
+     private fun onProgressChanged(
+         item: TaskItem,
+         progress: Float,
+@@ -162,7 +275,7 @@ class DownloadService : LifecycleService() {
                  .setSilent(true)
                  .setOngoing(true)
                  .setGroup(GROUP_KEY)
@@ -644,22 +965,32 @@ index 0b9c484335599627ada89a347f351a0bcecdef4f..67a262938a1fa7a5624731879a5514b8
                  .build()
  
          notify(item.key, notification)
+@@ -240,6 +353,9 @@ class DownloadService : LifecycleService() {
+         val filename: String,
+         val title: String?,
+         val desc: String?,
++        val sourceUrl: String? = null,
++        val sourceProvenance: String? = null,
++        val expectedModuleId: String? = null,
+     ) : Parcelable {
+         companion object {
+             fun empty() =
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/service/ModuleService.kt b/app/src/main/kotlin/com/dergoogler/mmrl/service/ModuleService.kt
-index 058e5523bce84737ba892fb0a5ac2a57b9918b99..904539732c08c1f7b3ce3c712e5a036db210af3a 100644
+index 058e5523bce84737ba892fb0a5ac2a57b9918b99..1f970b88b988691e14ec0248f6a50f3f2f72bc66 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/service/ModuleService.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/service/ModuleService.kt
-@@ -15,7 +15,9 @@ import com.dergoogler.mmrl.app.utils.NotificationUtils
+@@ -14,8 +14,8 @@ import com.dergoogler.mmrl.R
+ import com.dergoogler.mmrl.app.utils.NotificationUtils
  import com.dergoogler.mmrl.database.entity.local.LocalModuleEntity
  import com.dergoogler.mmrl.database.entity.online.OnlineModuleEntity
- import com.dergoogler.mmrl.model.online.Blacklist
+-import com.dergoogler.mmrl.model.online.Blacklist
 -import com.dergoogler.mmrl.stub.IRepoManager
-+import com.dergoogler.mmrl.repository.RepositorySourceLoader
 +import com.dergoogler.mmrl.network.NetworkPolicy
 +import kotlinx.coroutines.CancellationException
  import com.dergoogler.mmrl.ui.activity.MainActivity
  import dev.dergoogler.mmrl.compat.worker.MMRLLifecycleService
  import kotlinx.coroutines.Dispatchers
-@@ -56,13 +58,15 @@ class ModuleService : MMRLLifecycleService() {
+@@ -56,13 +56,15 @@ class ModuleService : MMRLLifecycleService() {
  
          setForeground()
  
@@ -676,33 +1007,189 @@ index 058e5523bce84737ba892fb0a5ac2a57b9918b99..904539732c08c1f7b3ce3c712e5a036d
                      } catch (e: Exception) {
                          Timber.e(e, "Update check failed")
                      }
-@@ -96,19 +100,20 @@ class ModuleService : MMRLLifecycleService() {
+@@ -95,23 +97,12 @@ class ModuleService : MMRLLifecycleService() {
+ 
      private suspend fun fetchOnlineModules(): List<OnlineModuleEntity> =
          withContext(Dispatchers.IO) {
-             val onlineModules = mutableListOf<OnlineModuleEntity>()
+-            val onlineModules = mutableListOf<OnlineModuleEntity>()
 -            database.repoDao().getAll().forEach { repo ->
 -                val repoManager = IRepoManager.build(repo.url)
-+            database.repoDao().getAll().filter { it.enable }.forEach { repo ->
-                 try {
+-                try {
 -                    val response = repoManager.modules.execute()
 -                    response.body()?.modules?.let { modulesJson ->
-+                    val response = RepositorySourceLoader.load(repo.url).getOrThrow()
-+                    response.modules.let { modulesJson ->
-                         onlineModules.addAll(
-                             modulesJson.map { module ->
-                                 OnlineModuleEntity(module, repo.url, Blacklist.EMPTY)
-                             },
-                         )
+-                        onlineModules.addAll(
+-                            modulesJson.map { module ->
+-                                OnlineModuleEntity(module, repo.url, Blacklist.EMPTY)
+-                            },
+-                        )
 -                    } ?: Timber.e("No data found for repo: ${repo.url}")
-+                    }
-+                } catch (cancelled: CancellationException) {
-+                    throw cancelled
-                 } catch (e: Exception) {
+-                } catch (e: Exception) {
 -                    Timber.e(e, "Error while fetching repo: ${repo.url}")
-+                    Timber.e("Error while fetching repository: %s", e.javaClass.simpleName)
-                 }
+-                }
++            val repos = database.repoDao().getAll().filter { it.enable }
++            repos.forEach { repo ->
++                modulesRepository.getRepo(repo) // Failure keeps the last good catalog in Room.
              }
-             onlineModules
+-            onlineModules
++            database.repoDao().getAll().filter { it.enable && it.isCompatible }
++                .flatMap { database.onlineDao().getAllByUrl(it.url) }
+         }
+ 
+     private fun isNewerVersion(
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/service/RepositoryService.kt b/app/src/main/kotlin/com/dergoogler/mmrl/service/RepositoryService.kt
+index 7f58b389813c167e2718c9a6e5e0eaa6760ad5e5..8d7e6ec7c8294b5040dca7efb238dde27a32a2e4 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/service/RepositoryService.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/service/RepositoryService.kt
+@@ -1,145 +1,9 @@
+ package com.dergoogler.mmrl.service
+ 
+-import android.content.ComponentName
+ import android.content.Context
+-import android.content.Intent
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
+-import androidx.compose.runtime.setValue
+-import androidx.lifecycle.Lifecycle
+-import androidx.lifecycle.lifecycleScope
+-import androidx.lifecycle.repeatOnLifecycle
+-import com.dergoogler.mmrl.R
+-import com.dergoogler.mmrl.app.utils.NotificationUtils
+-import com.dergoogler.mmrl.database.entity.Repo
+-import com.dergoogler.mmrl.database.entity.Repo.Companion.toRepo
+-import dev.dergoogler.mmrl.compat.worker.MMRLLifecycleService
+-import kotlinx.coroutines.async
+-import kotlinx.coroutines.awaitAll
+-import kotlinx.coroutines.coroutineScope
+-import kotlinx.coroutines.delay
+-import kotlinx.coroutines.isActive
+-import kotlinx.coroutines.launch
+-import timber.log.Timber
+-import kotlin.time.Duration.Companion.hours
+ 
+-class RepositoryService : MMRLLifecycleService() {
+-    override val title = R.string.notification_name_repository
+-    override val notificationId = NotificationUtils.NOTIFICATION_ID_REPOSITORY
+-    override val channelId = NotificationUtils.CHANNEL_ID_REPOSITORY
+-    override val groupKey = "REPOSITORY_SERVICE_GROUP_KEY"
+-
+-    override fun onCreate() {
+-        super.onCreate()
+-        isActive = true
+-    }
+-
+-    override fun onDestroy() {
+-        super.onDestroy()
+-        isActive = false
+-    }
+-
+-    override fun onStartCommand(
+-        intent: Intent?,
+-        flags: Int,
+-        startId: Int,
+-    ): Int {
+-        super.onStartCommand(intent, flags, startId)
+-
+-        if (intent == null) {
+-            Timber.w("onStartCommand: intent is null")
+-            return START_NOT_STICKY
+-        }
+-
+-        setForeground()
+-
+-        val interval = intent.getLongExtra(INTERVAL_KEY, 60000)
+-
+-        lifecycleScope.launch {
+-            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+-                while (isActive) {
+-                    try {
+-                        val repoDao = database.repoDao()
+-                        val repos = repoDao.getAll()
+-                        processRepos(repos)
+-                    } catch (e: Exception) {
+-                        sendFailureNotification()
+-                    }
+-
+-                    delay(interval.hours)
+-                }
+-            }
+-        }
+-
+-        return START_STICKY
+-    }
+-
+-    private suspend fun processRepos(repos: List<Repo>) {
+-        coroutineScope {
+-            var successCount = 0
+-            var failureCount = 0
+-
+-            repos
+-                .map { repo ->
+-                    async {
+-                        try {
+-                            modulesRepository
+-                                .getRepo(repo.url.toRepo())
+-                                .onSuccess { successCount++ }
+-                                .onFailure { failureCount++ }
+-                        } catch (e: Exception) {
+-                            Timber.e(e)
+-                            failureCount++
+-                        }
+-                    }
+-                }.awaitAll()
+-
+-            val repositoriesUpdateMessage =
+-                applicationContext.resources.getStringArray(R.array.repositories_update_message)
+-            val randomNotificationMessages =
+-                repositoriesUpdateMessage.toList().random()
+-
+-            pushNotification(
+-                icon = R.drawable.cloud,
+-                title = applicationContext.getString(R.string.repo_update_service),
+-                message = randomNotificationMessages.format(successCount, failureCount),
+-            )
+-        }
+-    }
+-
+-    private fun sendFailureNotification() {
+-        pushNotification(
+-            icon = R.drawable.cloud,
+-            title = applicationContext.getString(R.string.repo_update_service_failed),
+-            message = applicationContext.getString(R.string.repo_update_service_failed_desc),
+-        )
+-    }
+-
+-    companion object {
+-        var isActive by mutableStateOf(false)
+-            private set
+-        private const val INTERVAL_KEY = "INTERVAL"
+-
+-        fun start(
+-            context: Context,
+-            interval: Long,
+-        ) {
+-            val intent =
+-                Intent().apply {
+-                    component =
+-                        ComponentName(
+-                            context.packageName,
+-                            RepositoryService::class.java.name,
+-                        )
+-                    putExtra(INTERVAL_KEY, interval)
+-                }
+-
+-            context.startForegroundService(intent)
+-        }
+-
+-        fun stop(context: Context) {
+-            val intent = Intent(context, RepositoryService::class.java)
+-            context.stopService(intent)
+-        }
+-    }
++/** Compatibility entry point for settings and the boot receiver. WorkManager owns actual refreshes. */
++object RepositoryService {
++    fun start(context: Context, interval: Long) = RepositoryRefreshWorker.schedule(context, interval)
++    fun stop(context: Context) = RepositoryRefreshWorker.cancel(context)
+ }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt
 index 35945cbf887df87404ba91692c14cf170ac4e5b5..bc8195eb7d4c5a7e4a32e2424367fda5f2432814 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt
@@ -752,6 +1239,181 @@ index 35945cbf887df87404ba91692c14cf170ac4e5b5..bc8195eb7d4c5a7e4a32e2424367fda5
  
                              var changelogSheet by remember { mutableStateOf(false) }
                              if (changelogSheet) {
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt
+index a9da830cd93ba5b492e6a15f382ed50cfe4bf63a..a96588705af99d9b6a52b59ee3dbabef02411f49 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt
+@@ -5,6 +5,16 @@ import androidx.compose.animation.core.tween
+ import androidx.compose.animation.scaleIn
+ import androidx.compose.animation.scaleOut
+ import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Checkbox
++import androidx.compose.material3.AlertDialog
++import com.dergoogler.mmrl.github.GitHubSourceSpec
++import com.dergoogler.mmrl.github.GitHubSourceMode
++import com.dergoogler.mmrl.github.GitHubArtifactStrategy
++import com.dergoogler.mmrl.repository.normalizeRepositoryUrlInput
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.shape.RoundedCornerShape
+@@ -116,7 +126,7 @@ fun RepositoriesScreen() =
+                     repoUrl = it
+                     viewModel.insert(it) { e ->
+                         failure = true
+-                        message = e.stackTraceToString()
++                        message = e.message ?: "Repository operation failed"
+                     }
+                 },
+             )
+@@ -202,7 +212,7 @@ fun RepositoriesScreen() =
+             PullToRefreshBox(
+                 state = pullToRefreshState,
+                 isRefreshing = state.isRefreshing,
+-                onRefresh = viewModel::getRepoAll,
++                onRefresh = { viewModel.getRepoAll { e -> failure = true; message = e.message.orEmpty() } },
+                 indicator = {
+                     Indicator(
+                         modifier =
+@@ -248,55 +258,91 @@ fun RepositoriesScreen() =
+     }
+ 
+ @Composable
+-private fun AddDialog(
+-    onClose: () -> Unit,
+-    onAdd: (String) -> Unit,
+-) {
+-    var domain by remember { mutableStateOf("") }
+-
+-    val onDone: () -> Unit = {
+-        onAdd("https://$domain/")
+-        onClose()
+-    }
++private fun SourceRule(label: String, value: String, change: (String) -> Unit) {
++    OutlinedTextField(value, change, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
++}
+ 
+-    TextFieldDialog(
++@Composable
++private fun AddDialog(onClose: () -> Unit, onAdd: (String) -> Unit) {
++    var input by remember { mutableStateOf("") }
++    var spec by remember { mutableStateOf<GitHubSourceSpec?>(null) }
++    var error by remember { mutableStateOf<String?>(null) }
++    var advanced by remember { mutableStateOf(false) }
++    val selected = spec
++    AlertDialog(
+         onDismissRequest = onClose,
+-        title = { Text(text = stringResource(id = R.string.repo_add_dialog_title)) },
+-        confirmButton = {
+-            TextButton(
+-                onClick = onDone,
+-                enabled = domain.isNotBlank(),
+-            ) {
+-                Text(text = stringResource(id = R.string.repo_add_dialog_add))
++        title = { Text(stringResource(R.string.repo_add_dialog_title)) },
++        text = {
++            Column(Modifier.verticalScroll(rememberScrollState())) {
++                OutlinedTextField(
++                    value = input, onValueChange = { value ->
++                        input = value
++                        error = null
++                        spec = runCatching {
++                            GitHubSourceSpec.fromSourceUrl(normalizeRepositoryUrlInput(value))
++                        }.getOrNull()
++                    },
++                    label = { Text("Repository or GitHub URL") },
++                    placeholder = { Text("https://github.com/owner/repo") },
++                    singleLine = true,
++                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
++                    modifier = Modifier.fillMaxWidth(),
++                )
++                if (selected != null) {
++                    Row {
++                        TextButton(onClick = { spec = selected.copy(mode = GitHubSourceMode.RELEASE) }) {
++                            Text(if (selected.mode == GitHubSourceMode.RELEASE) "✓ Releases" else "Releases")
++                        }
++                        TextButton(onClick = { spec = selected.copy(mode = GitHubSourceMode.NIGHTLY) }) {
++                            Text(if (selected.mode == GitHubSourceMode.NIGHTLY) "✓ Nightly" else "Nightly")
++                        }
++                    }
++                    if (selected.mode == GitHubSourceMode.RELEASE) {
++                        Row(verticalAlignment = Alignment.CenterVertically) {
++                            Checkbox(selected.includePreReleases, onCheckedChange = { spec = selected.copy(includePreReleases = it) })
++                            Text("Include pre-releases")
++                        }
++                    } else {
++                        Text("Actions downloads may require a GitHub token in Settings → Other.")
++                    }
++                    TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide selection rules" else "Selection rules") }
++                    if (advanced) {
++                        val nightly = selected.mode == GitHubSourceMode.NIGHTLY
++                        SourceRule("File regex", selected.regex) { spec = selected.copy(regex = it) }
++                        if (nightly) {
++                            SourceRule("Artifact regex", selected.artifactRegex) { spec = selected.copy(artifactRegex = it) }
++                            SourceRule("Branch regex", selected.branchRegex) { spec = selected.copy(branchRegex = it) }
++                            SourceRule("Workflow regex", selected.workflowRegex) { spec = selected.copy(workflowRegex = it) }
++                        } else {
++                            SourceRule("Asset regex", selected.assetRegex) { spec = selected.copy(assetRegex = it) }
++                        }
++                        SourceRule("Reject regex", selected.rejectRegex) { spec = selected.copy(rejectRegex = it) }
++                        SourceRule("Preferred variant regex", selected.preferredVariantRegex) { spec = selected.copy(preferredVariantRegex = it) }
++                        if (nightly) {
++                            TextButton(onClick = {
++                                val strategies = GitHubArtifactStrategy.entries
++                                spec = selected.copy(artifactStrategy = strategies[(selected.artifactStrategy.ordinal + 1) % strategies.size])
++                            }) { Text("Archive strategy: ${selected.artifactStrategy.queryValue}") }
++                        }
++                    }
++                }
++                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+             }
+         },
+-        dismissButton = {
+-            TextButton(
+-                onClick = onClose,
+-            ) {
+-                Text(text = stringResource(id = R.string.dialog_cancel))
+-            }
++        confirmButton = {
++            TextButton(enabled = input.isNotBlank(), onClick = {
++                try {
++                    val normalized = normalizeRepositoryUrlInput(input)
++                    val source = selected ?: GitHubSourceSpec.fromSourceUrl(normalized)
++                    onAdd(source?.sourceUrl ?: normalized)
++                    onClose()
++                } catch (e: Exception) {
++                    error = e.message ?: "Invalid repository URL"
++                }
++            }) { Text(stringResource(R.string.repo_add_dialog_add)) }
+         },
+-    ) { focusRequester ->
+-        OutlinedTextField(
+-            modifier = Modifier.focusRequester(focusRequester),
+-            textStyle = MaterialTheme.typography.bodyLarge,
+-            value = domain,
+-            onValueChange = { domain = it },
+-            prefix = { Text(text = "https://") },
+-            singleLine = false,
+-            keyboardOptions =
+-                KeyboardOptions(
+-                    keyboardType = KeyboardType.Text,
+-                    imeAction = ImeAction.Done,
+-                ),
+-            keyboardActions =
+-                KeyboardActions {
+-                    if (domain.isNotBlank()) onDone()
+-                },
+-            shape = RoundedCornerShape(15.dp),
+-        )
+-    }
++        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.dialog_cancel)) } },
++    )
+ }
+ 
+ @Composable
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt
 index adf82b5ec9a4de163a5f9da10672d8589c7b4814..ef1251f6fd4896f4cae2a8bf6bed737c2f7d17ca 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt
@@ -814,19 +1476,149 @@ index f3f30dd3cea7ec1b0563501c3ada6a38f1c93c86..daa628bae589d695b6accf3828e8251f
              },
          ) {
              Text(stringResource(id = R.string.module_download))
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/other/OtherScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/other/OtherScreen.kt
+index 12077de1f8f4155c8eeea946a507db06638f6b58..b9d8a549a8583ab2cbef5735cdaa692e0df14f8b 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/other/OtherScreen.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/other/OtherScreen.kt
+@@ -1,6 +1,15 @@
+ package com.dergoogler.mmrl.ui.screens.settings.other
+ 
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.key
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.text.input.PasswordVisualTransformation
++import androidx.compose.foundation.text.KeyboardOptions
++import androidx.compose.ui.text.input.KeyboardType
++import com.dergoogler.mmrl.github.GitHubTokenStore
+ import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.ui.platform.LocalContext
+ import com.dergoogler.mmrl.R
+@@ -28,6 +37,9 @@ fun OtherScreen() {
+     val viewModel = LocalSettings.current
+     val userPreferences = LocalUserPreferences.current
+ 
++    val tokenStore = remember(context) { GitHubTokenStore(context) }
++    var tokenSaved by remember { mutableStateOf(tokenStore.hasToken()) }
++    var tokenRevision by remember { mutableStateOf(0) }
+     SettingsScaffold(
+         title = R.string.settings_other,
+     ) {
+@@ -44,6 +56,29 @@ fun OtherScreen() {
+             Description(R.string.settings_doh_desc)
+         }
+ 
++        key(tokenRevision) {
++            TextEditDialogItem(
++                value = "",
++                strict = false,
++                visualTransformation = PasswordVisualTransformation(),
++                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
++                onConfirm = { token ->
++                    try {
++                        tokenStore.saveToken(token)
++                        tokenSaved = tokenStore.hasToken()
++                        scope.launch { snackbarHost.showSnackbar(if (tokenSaved) "GitHub token saved" else "GitHub token cleared") }
++                    } catch (_: Exception) {
++                        scope.launch { snackbarHost.showSnackbar("Unable to save GitHub token securely") }
++                    } finally {
++                        tokenRevision++
++                    }
++                },
++            ) {
++                Title("GitHub API token")
++                Description(if (tokenSaved) "Token configured. Save an empty value to clear it." else "Optional for private repositories; required for Actions artifacts.")
++            }
++        }
++
+         SwitchItem(
+             checked = ProviderService.isActive,
+             onChange = {
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/updates/UpdatesScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/updates/UpdatesScreen.kt
+index d061b28318edb2eddebb9a8619d0241371171d24..050fd81960a8ff17758acbeb81fe72dfeb4a72a9 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/updates/UpdatesScreen.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/updates/UpdatesScreen.kt
+@@ -110,21 +110,13 @@ fun UpdatesScreen() {
+             title = stringResource(id = R.string.page_repository),
+         ) {
+             SwitchItem(
+-                checked = RepositoryService.isActive,
++                checked = userPreferences.repositoryServiceEnabled,
+                 onChange = {
+                     scope.launch {
+                         if (it) {
+-                            RepositoryService.start(
+-                                context,
+-                                userPreferences.autoUpdateReposInterval,
+-                            )
+                             viewModel.setRepositoryServiceEnabled(true)
+                             snackbarHost.showSnackbar(context.getString(R.string.repository_service_started))
+                         } else {
+-                            RepositoryService.stop(context)
+-                            while (RepositoryService.isActive) {
+-                                delay(100)
+-                            }
+                             viewModel.setRepositoryServiceEnabled(false)
+                             snackbarHost.showSnackbar(context.getString(R.string.repository_service_stopped))
+                         }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/BulkInstallViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/BulkInstallViewModel.kt
+index 4cfc2f8841c1cabb19f73309dd0ae2f29956484a..617f992790ec592c8dc95b655ea7f77c7447c921 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/BulkInstallViewModel.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/BulkInstallViewModel.kt
+@@ -86,6 +86,9 @@ class BulkInstallViewModel
+                         DownloadService.TaskItem(
+                             key = item.hashCode(),
+                             url = item.zipUrl,
++                        sourceUrl = item.repoUrl,
++                        sourceProvenance = item.sourceProvenance,
++                        expectedModuleId = it.id,
+                             filename = filename,
+                             title = it.name,
+                             desc = item.versionDisplay,
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModuleViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModuleViewModel.kt
+index 434401884092ab7ce317d460de7427f8ab060594..093478c57fa0bf637f2d0f2eaff5925f5aac170b 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModuleViewModel.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModuleViewModel.kt
+@@ -230,6 +230,9 @@ class ModuleViewModel
+                     DownloadService.TaskItem(
+                         key = item.hashCode(),
+                         url = item.zipUrl,
++                        sourceUrl = item.repoUrl,
++                        sourceProvenance = item.sourceProvenance,
++                        expectedModuleId = online.id,
+                         filename = filename,
+                         title = online.name,
+                         desc = item.versionDisplay,
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
+index e17b84e93a83fad13d27b1e9a41f88dc93ea42c5..2053cf8a3c1012d11a3b920676086c217962d5c3 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt
+@@ -381,6 +381,9 @@ class ModulesViewModel
+                     DownloadService.TaskItem(
+                         key = item.hashCode(),
+                         url = item.zipUrl,
++                        sourceUrl = item.repoUrl,
++                        sourceProvenance = item.sourceProvenance,
++                        expectedModuleId = module.id.toString(),
+                         filename = filename,
+                         title = module.name,
+                         desc = item.versionDisplay,
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoriesViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoriesViewModel.kt
-index 44d6dee050634b1de1abb34015cd24f8d983788d..272d375bbdda4812aa8e0ceedf49b4bf56de5079 100644
+index 44d6dee050634b1de1abb34015cd24f8d983788d..2160371db479d58dc5f7ae63310fa9850e6eab6e 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoriesViewModel.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoriesViewModel.kt
-@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
+@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
  import androidx.compose.runtime.mutableStateOf
  import androidx.compose.runtime.setValue
  import androidx.lifecycle.viewModelScope
 +import com.dergoogler.mmrl.repository.normalizeRepositoryUrlInput
++import com.dergoogler.mmrl.github.GitHubSourceSpec
  import com.dergoogler.mmrl.database.entity.Repo.Companion.toRepo
  import com.dergoogler.mmrl.datastore.UserPreferencesRepository
  import com.dergoogler.mmrl.datastore.model.Option
-@@ -63,8 +64,11 @@ class RepositoriesViewModel
+@@ -63,8 +65,11 @@ class RepositoriesViewModel
  
          private inline fun <T> T.refreshing(callback: T.() -> Unit) {
              progressFlow.update { true }
@@ -840,7 +1632,7 @@ index 44d6dee050634b1de1abb34015cd24f8d983788d..272d375bbdda4812aa8e0ceedf49b4bf
          }
  
          init {
-@@ -130,14 +134,13 @@ class RepositoriesViewModel
+@@ -130,14 +135,13 @@ class RepositoriesViewModel
              onFailure: (Throwable) -> Unit,
          ) = viewModelScope.launch {
              refreshing {
@@ -851,7 +1643,7 @@ index 44d6dee050634b1de1abb34015cd24f8d983788d..272d375bbdda4812aa8e0ceedf49b4bf
 -                            it()
 -                        }
 -                    }
-+                val normalized = runCatching { normalizeRepositoryUrlInput(url) }.getOrElse {
++                val normalized = runCatching { normalizeRepositoryUrlInput(url).let { GitHubSourceSpec.fromSourceUrl(it)?.sourceUrl ?: it } }.getOrElse {
 +                    onFailure(it)
 +                    return@refreshing
                  }
@@ -861,7 +1653,7 @@ index 44d6dee050634b1de1abb34015cd24f8d983788d..272d375bbdda4812aa8e0ceedf49b4bf
              }
          }
  
-@@ -148,8 +151,7 @@ class RepositoriesViewModel
+@@ -148,8 +152,7 @@ class RepositoriesViewModel
  
          fun delete(repo: RepoState) =
              viewModelScope.launch {
@@ -871,3 +1663,90 @@ index 44d6dee050634b1de1abb34015cd24f8d983788d..272d375bbdda4812aa8e0ceedf49b4bf
              }
  
          fun getUpdate(
+@@ -163,10 +166,12 @@ class RepositoriesViewModel
+             }
+         }
+ 
+-        fun getRepoAll() =
++        fun getRepoAll(onFailure: (Throwable) -> Unit = {}) =
+             viewModelScope.launch {
+                 refreshing {
+-                    modulesRepository.getRepoAll(onlyEnable = false)
++                    val results = modulesRepository.getRepoAll(onlyEnable = true)
++                    val failures = results.count { it.isFailure }
++                    if (failures > 0) onFailure(IllegalStateException("$failures repositories could not be fully refreshed; cached data retained"))
+                 }
+             }
+     }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SettingsViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SettingsViewModel.kt
+index 92c410af11daa05b5ccac3a2cc441b155124fced..af4e35b2ab8d8de63ab6497d1466b61d626538a4 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SettingsViewModel.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SettingsViewModel.kt
+@@ -11,6 +11,7 @@ import com.dergoogler.mmrl.model.online.Blacklist
+ import com.dergoogler.mmrl.platform.PlatformManager
+ import com.dergoogler.mmrl.repository.LocalRepository
+ import com.dergoogler.mmrl.repository.ModulesRepository
++import com.dergoogler.mmrl.service.RepositoryService
+ import com.dergoogler.mmrl.utils.BlurUtil
+ import dagger.hilt.android.lifecycle.HiltViewModel
+ import kotlinx.coroutines.flow.first
+@@ -123,6 +124,7 @@ class SettingsViewModel
+         fun setAutoUpdateReposInterval(value: Long) {
+             viewModelScope.launch {
+                 userPreferencesRepository.setAutoUpdateReposInterval(value)
++                if (userPreferencesRepository.data.first().repositoryServiceEnabled) RepositoryService.start(getApplication<Application>(), value)
+             }
+         }
+ 
+@@ -293,6 +295,9 @@ class SettingsViewModel
+         fun setRepositoryServiceEnabled(value: Boolean) {
+             viewModelScope.launch {
+                 userPreferencesRepository.setRepositoryServiceEnabled(value)
++                val context = getApplication<Application>()
++                if (value) RepositoryService.start(context, userPreferencesRepository.data.first().autoUpdateReposInterval)
++                else RepositoryService.stop(context)
+             }
+         }
+ 
+diff --git a/app/src/main/kotlin/dev/dergoogler/mmrl/compat/worker/MMRLLifecycleService.kt b/app/src/main/kotlin/dev/dergoogler/mmrl/compat/worker/MMRLLifecycleService.kt
+index 497eca4978a9ffd1a00a31cc45a1e9e9b96072a6..ea12e218ac6d789c119f993365028e720f5fd41a 100644
+--- a/app/src/main/kotlin/dev/dergoogler/mmrl/compat/worker/MMRLLifecycleService.kt
++++ b/app/src/main/kotlin/dev/dergoogler/mmrl/compat/worker/MMRLLifecycleService.kt
+@@ -22,7 +22,8 @@ open class MMRLLifecycleService : LifecycleService() {
+     @Inject
+     lateinit var modulesRepository: ModulesRepository
+ 
+-    val database get() = AppDatabase.build(applicationContext)
++    @Inject
++    lateinit var database: AppDatabase
+ 
+     @StringRes
+     open val title: Int = 0
+diff --git a/ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt b/ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt
+index 24aeab6e5dd199ed648a38a1e1f4d00e8f1e11f6..401fe358f5062c2a79040d4b58cb75ccf24c4baf 100644
+--- a/ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt
++++ b/ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt
+@@ -22,6 +22,7 @@ import androidx.compose.ui.layout.layoutId
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.input.ImeAction
+ import androidx.compose.ui.text.input.KeyboardType
++import androidx.compose.ui.text.input.VisualTransformation
+ import androidx.compose.ui.unit.dp
+ import com.dergoogler.mmrl.ext.nullable
+ import com.dergoogler.mmrl.ui.R
+@@ -49,6 +50,7 @@ fun ListScope.TextEditDialogItem(
+     onConfirm: (String) -> Unit,
+     keyboardOptions: KeyboardOptions? = null,
+     keyboardActions: KeyboardActions? = null,
++    visualTransformation: VisualTransformation = VisualTransformation.None,
+     content: @Composable (ListItemScope.(TextEditDialogItemData) -> Unit),
+ ) {
+     var open by remember { mutableStateOf(false) }
+@@ -142,6 +144,7 @@ fun ListScope.TextEditDialogItem(
+                                         modifier = Modifier.focusRequester(focusRequester),
+                                         textStyle = MaterialTheme.typography.bodyLarge,
+                                         value = text,
++                                        visualTransformation = visualTransformation,
+                                         onValueChange = {
+                                             text = it
+                                             isError = onValid?.invoke(it) == false

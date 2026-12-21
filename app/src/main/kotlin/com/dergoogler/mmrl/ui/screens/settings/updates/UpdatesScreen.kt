@@ -110,21 +110,13 @@ fun UpdatesScreen() {
             title = stringResource(id = R.string.page_repository),
         ) {
             SwitchItem(
-                checked = RepositoryService.isActive,
+                checked = userPreferences.repositoryServiceEnabled,
                 onChange = {
                     scope.launch {
                         if (it) {
-                            RepositoryService.start(
-                                context,
-                                userPreferences.autoUpdateReposInterval,
-                            )
                             viewModel.setRepositoryServiceEnabled(true)
                             snackbarHost.showSnackbar(context.getString(R.string.repository_service_started))
                         } else {
-                            RepositoryService.stop(context)
-                            while (RepositoryService.isActive) {
-                                delay(100)
-                            }
                             viewModel.setRepositoryServiceEnabled(false)
                             snackbarHost.showSnackbar(context.getString(R.string.repository_service_stopped))
                         }

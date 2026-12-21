@@ -1,8 +1,8 @@
 {
-  "patch_only_tree": "8a382e6fb35273cabd74262d973182e95f13af75",
+  "patch_only_tree": "765e50c48ccb138009547cc20e034e38b4b5c096",
   "patches": [
     {
-      "bytes": 10271,
+      "bytes": 10666,
       "file": "patches/01-identity-build.patch",
       "id": "01-identity-build",
       "paths": [
@@ -12,10 +12,10 @@
         "gradle/libs.versions.toml",
         "settings.gradle.kts"
       ],
-      "post_tree": "fd62f05725dbba67847b616a8edca41af0a25cb2",
+      "post_tree": "16ad13f59c2b387a84d46fefd1cb94e2bfddd70f",
       "pre_tree": "a36d317c3f614cc0fa49d94b66ac3dd17756346a",
       "requires": [],
-      "sha256": "126794008904742035312dbd7de5f0b7a7b79adb7b819532bf79ca38cbade557"
+      "sha256": "41ce35f5ddfa8c602afc45aa035242a436c2efc064f84322e4f5719de0dc9bd8"
     },
     {
       "bytes": 16019,
@@ -27,23 +27,28 @@
         ".github/workflows/release-ci.yml",
         ".github/workflows/telegram.yml"
       ],
-      "post_tree": "1b17a002a1ac4549ac440c2d4311d48a8e6ccc3e",
-      "pre_tree": "fd62f05725dbba67847b616a8edca41af0a25cb2",
+      "post_tree": "1cb254055f2876d320c29eea0f9f98bca5ed856d",
+      "pre_tree": "16ad13f59c2b387a84d46fefd1cb94e2bfddd70f",
       "requires": [
         "01-identity-build"
       ],
       "sha256": "8d95d45a93d9a695cba0f0db1a8a2ac93f2ca3bfbd239e38d01b27bd9afb41e4"
     },
     {
-      "bytes": 39604,
+      "bytes": 82721,
       "file": "patches/03-source-integration.patch",
       "id": "03-source-integration",
       "paths": [
         ".gitattributes",
         "README.md",
+        "app/src/main/kotlin/com/dergoogler/mmrl/App.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/database/AppDatabase.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/database/dao/JoinDao.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/database/dao/VersionDao.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/database/entity/Version.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/json/UpdateJson.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/online/OnlineModule.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/model/online/VersionItem.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/model/state/OnlineState.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/network/NetworkUtils.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/network/ResponseExt.kt",
@@ -51,20 +56,30 @@
         "app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/service/DownloadService.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/service/ModuleService.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/service/RepositoryService.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/items/ChangelogItem.kt",
-        "app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoriesViewModel.kt"
+        "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/other/OtherScreen.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/updates/UpdatesScreen.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/BulkInstallViewModel.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModuleViewModel.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/ModulesViewModel.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoriesViewModel.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SettingsViewModel.kt",
+        "app/src/main/kotlin/dev/dergoogler/mmrl/compat/worker/MMRLLifecycleService.kt",
+        "ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt"
       ],
-      "post_tree": "8a382e6fb35273cabd74262d973182e95f13af75",
-      "pre_tree": "1b17a002a1ac4549ac440c2d4311d48a8e6ccc3e",
+      "post_tree": "765e50c48ccb138009547cc20e034e38b4b5c096",
+      "pre_tree": "1cb254055f2876d320c29eea0f9f98bca5ed856d",
       "requires": [
         "02-hosted-controls"
       ],
-      "sha256": "2d181479e83738dbfb8f8ebf0bd7b4373257de499b78d298e911d22172ad333f"
+      "sha256": "e0264169008444d9959211d95ec3b4332a97b75143c6652e74dbadd9f3fed3cf"
     }
   ],
-  "projection_tree": "87603509e509b798a781522f59c8988af38d4b04",
+  "projection_tree": "9a925b61b04ba01dd4d711d0796e7f079f6f0ac7",
   "retained": [
     {
       "mode": "100644",
@@ -74,9 +89,33 @@
     },
     {
       "mode": "100644",
-      "oid": "14dd6b7c5b18a6e634e9b4e2ec3cf1c0f1ff5d68",
+      "oid": "65963bce6ead52a016a29599c68260f31ef1e591",
       "path": "app/src/androidTest/kotlin/com/dergoogler/mmrl/repository/CatalogPersistenceTest.kt",
-      "sha256": "fbc268332f103b18efcd5e7cd188726cc5ff812af32e6a53f6db03d3031a7906"
+      "sha256": "fa7e13990914a0405c751b7a3cc3024e0d8719a4c81e020e8d8ce41193ef6f70"
+    },
+    {
+      "mode": "100644",
+      "oid": "496d2fd9640a22cfa50a1ebbcd9d5bb7d224c0ec",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/github/GitHubArtifactArchivePolicy.kt",
+      "sha256": "f339f1304c22d36d69d3cea55dcce657727837561cf677b475d590cef9ae0c6b"
+    },
+    {
+      "mode": "100644",
+      "oid": "cee33a0e9b94c47d6fbed0347b0d60aece713a41",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/github/GitHubModuleResolver.kt",
+      "sha256": "03ca224fdf2b3e9f3bf934635f94ab61615cdfeff9b747c46b135dbd790cdee1"
+    },
+    {
+      "mode": "100644",
+      "oid": "1a4884e8cbf0a2ac18f0c505b97a9118ab72aaf8",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/github/GitHubSourceSpec.kt",
+      "sha256": "24b4ab8a8feb5c9ec15ada3e6db00790cb52275bf43ada133c41cfa82791dc56"
+    },
+    {
+      "mode": "100644",
+      "oid": "d4706b663288e7a1edc9ea8f45cacd8c169d7d09",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/github/GitHubTokenStore.kt",
+      "sha256": "3539d2dfa282380be73aaca3056b6ac6ac755043d38fc38f4812b06a7d2a64c8"
     },
     {
       "mode": "100644",
@@ -86,9 +125,9 @@
     },
     {
       "mode": "100644",
-      "oid": "1dab66a892dc85f6718467d4cbdb7fa07114b908",
+      "oid": "a5452eca1dfc8477b86fb26f84e1b2d9f2b9ea8b",
       "path": "app/src/main/kotlin/com/dergoogler/mmrl/network/CallResult.kt",
-      "sha256": "ef6e4d1435f27e1f166bea8f2990ba6a82578a7edc42be09c52b660f18a334a4"
+      "sha256": "21bdf70df89477fa52c89778cf14502f64886ed5e98e009822f746ffdc7e3576"
     },
     {
       "mode": "100644",
@@ -104,9 +143,15 @@
     },
     {
       "mode": "100644",
-      "oid": "cf637c45c858fc553148327cd583bc69bcbf6ff5",
+      "oid": "589b055ffd38f9ff089b2f3847ebf2ef4dc9f7e9",
       "path": "app/src/main/kotlin/com/dergoogler/mmrl/repository/CatalogSelection.kt",
-      "sha256": "a173f9c713a8a39ce3219a0293e25fa59f6c170892c44a0e7b68303c706e775f"
+      "sha256": "9d2902c65f69615fbccff60d11e55ffce1cfdf5f4f4bdab700ce8eccc83043ce"
+    },
+    {
+      "mode": "100644",
+      "oid": "6eba5476e48b0e5d4c1e1a5d94ceceb76a3e9bd9",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/repository/PublicReleaseLookup.kt",
+      "sha256": "f7e3c7ea41042f1baf007b1567905cc47648f3815a66cdb369abe5720e205e84"
     },
     {
       "mode": "100644",
@@ -116,15 +161,45 @@
     },
     {
       "mode": "100644",
-      "oid": "758ce27239ae00e5158834db6cf5be8e793557a3",
+      "oid": "a844103f6de485e6198db2f3774e3b35f78f55f1",
       "path": "app/src/main/kotlin/com/dergoogler/mmrl/repository/RepositorySourceLoader.kt",
-      "sha256": "24690da7135141f06550fcffe3bb0a43b61245c3cba745db08c62a4f60220554"
+      "sha256": "6a569ae765d279499214cce3748564bdea832f95df523bc1da454b1aaca4e030"
     },
     {
       "mode": "100644",
       "oid": "4f546afea0813be0fe72fa0e8a1eff32c71cf50d",
       "path": "app/src/main/kotlin/com/dergoogler/mmrl/repository/RepositoryUrlInput.kt",
       "sha256": "fc8d52e189a3d8e29fa29a1a3799a2b5e1af1d86691943a4d1bb09960888c81c"
+    },
+    {
+      "mode": "100644",
+      "oid": "88e8ae793b63cf9c064f5ee5b32c412c01d1a184",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/service/RepositoryRefreshWorker.kt",
+      "sha256": "b908a717dedeac371bfca94b0b9537427246846b5aec1231662267c5f885f111"
+    },
+    {
+      "mode": "100644",
+      "oid": "7f87be5bb3ad31096b8001c79b5312edb71394b1",
+      "path": "app/src/test/kotlin/com/dergoogler/mmrl/github/GitHubArtifactArchivePolicyTest.kt",
+      "sha256": "3cf5547a88a63e7b856613aa38aefd00bc783ce8a4dfa91e4558559999df387a"
+    },
+    {
+      "mode": "100644",
+      "oid": "2309c0ab65a63eb8f0fc05ab3baf2d06a5475c9d",
+      "path": "app/src/test/kotlin/com/dergoogler/mmrl/github/GitHubIntegrationTest.kt",
+      "sha256": "65d00a5dae0e866a651b997d06537700866e05c4f01e2cda9bc724d8a9f9fa33"
+    },
+    {
+      "mode": "100644",
+      "oid": "1efdb06996e48df2a8e093b8cc413042fdc5b07e",
+      "path": "app/src/test/kotlin/com/dergoogler/mmrl/github/GitHubReleaseSelectionPolicyTest.kt",
+      "sha256": "1c80786e191d47e3f7ffc10ed93bb5798b9e21e0c4b8c87b3ffb20ebab454d51"
+    },
+    {
+      "mode": "100644",
+      "oid": "e0a05aba1674bb154e16695fb9438d6ab10b6a20",
+      "path": "app/src/test/kotlin/com/dergoogler/mmrl/github/GitHubSourceSpecTest.kt",
+      "sha256": "c06c435998ff6545f7680e6baa7b396ae977ba7dd5f004d1cbfb836463e692f6"
     },
     {
       "mode": "100644",
@@ -152,6 +227,12 @@
     },
     {
       "mode": "100644",
+      "oid": "a582368cd071e66cb621da6bf2dafad4049690c2",
+      "path": "app/src/test/kotlin/com/dergoogler/mmrl/repository/NativeSourcePolicyTest.kt",
+      "sha256": "0135ef4ef4b1584b63f69a394dd514c39a9d54cdac98b830fe31e47a91975702"
+    },
+    {
+      "mode": "100644",
       "oid": "f660f22c22e1c53ce679f711015f27a61fcc8aea",
       "path": "app/src/test/kotlin/com/dergoogler/mmrl/repository/RepositoryIngestionPolicyTest.kt",
       "sha256": "d6e53fcc757763b9d64fae26137a1d9a9dfbf49d963ba889e0096a08a92fff36"
@@ -176,9 +257,15 @@
     },
     {
       "mode": "100644",
-      "oid": "84c9843293cb6ead10f1c208a77e87770985ccdd",
+      "oid": "23402661f783a893c787cad8ca803ba0cd5ea34a",
+      "path": "docs/reconstruction/B02-audit.md",
+      "sha256": "d7e97899585ed1622e5c8aafff55a416d69032c7c0ec6090c56ae5a5e7a366b4"
+    },
+    {
+      "mode": "100644",
+      "oid": "3cccb99df1fcc70f8b516aca92bdc08b9828fb04",
       "path": "docs/reconstruction/ROADMAP.md",
-      "sha256": "bfa346870ae05f3cb4912d6099d596983040fdecfe7bce57667a37393fe7f86e"
+      "sha256": "1d5116f62e03d5b4e068e3eac4fa828dd37ad79a43969cb4546c2af2ee12ecc6"
     },
     {
       "mode": "100644",

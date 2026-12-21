@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
 import com.dergoogler.mmrl.repository.normalizeRepositoryUrlInput
+import com.dergoogler.mmrl.github.GitHubSourceSpec
 import com.dergoogler.mmrl.database.entity.Repo.Companion.toRepo
 import com.dergoogler.mmrl.datastore.UserPreferencesRepository
 import com.dergoogler.mmrl.datastore.model.Option
@@ -134,7 +135,7 @@ class RepositoriesViewModel
             onFailure: (Throwable) -> Unit,
         ) = viewModelScope.launch {
             refreshing {
-                val normalized = runCatching { normalizeRepositoryUrlInput(url) }.getOrElse {
+                val normalized = runCatching { normalizeRepositoryUrlInput(url).let { GitHubSourceSpec.fromSourceUrl(it)?.sourceUrl ?: it } }.getOrElse {
                     onFailure(it)
                     return@refreshing
                 }
@@ -165,10 +166,12 @@ class RepositoriesViewModel
             }
         }
 
-        fun getRepoAll() =
+        fun getRepoAll(onFailure: (Throwable) -> Unit = {}) =
             viewModelScope.launch {
                 refreshing {
-                    modulesRepository.getRepoAll(onlyEnable = false)
+                    val results = modulesRepository.getRepoAll(onlyEnable = true)
+                    val failures = results.count { it.isFailure }
+                    if (failures > 0) onFailure(IllegalStateException("$failures repositories could not be fully refreshed; cached data retained"))
                 }
             }
     }

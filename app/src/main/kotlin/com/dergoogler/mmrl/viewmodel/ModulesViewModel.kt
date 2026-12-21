@@ -381,6 +381,9 @@ class ModulesViewModel
                     DownloadService.TaskItem(
                         key = item.hashCode(),
                         url = item.zipUrl,
+                        sourceUrl = item.repoUrl,
+                        sourceProvenance = item.sourceProvenance,
+                        expectedModuleId = module.id.toString(),
                         filename = filename,
                         title = module.name,
                         desc = item.versionDisplay,

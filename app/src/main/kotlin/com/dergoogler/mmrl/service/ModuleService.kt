@@ -14,8 +14,6 @@ import com.dergoogler.mmrl.R
 import com.dergoogler.mmrl.app.utils.NotificationUtils
 import com.dergoogler.mmrl.database.entity.local.LocalModuleEntity
 import com.dergoogler.mmrl.database.entity.online.OnlineModuleEntity
-import com.dergoogler.mmrl.model.online.Blacklist
-import com.dergoogler.mmrl.repository.RepositorySourceLoader
 import com.dergoogler.mmrl.network.NetworkPolicy
 import kotlinx.coroutines.CancellationException
 import com.dergoogler.mmrl.ui.activity.MainActivity
@@ -99,24 +97,12 @@ class ModuleService : MMRLLifecycleService() {
 
     private suspend fun fetchOnlineModules(): List<OnlineModuleEntity> =
         withContext(Dispatchers.IO) {
-            val onlineModules = mutableListOf<OnlineModuleEntity>()
-            database.repoDao().getAll().filter { it.enable }.forEach { repo ->
-                try {
-                    val response = RepositorySourceLoader.load(repo.url).getOrThrow()
-                    response.modules.let { modulesJson ->
-                        onlineModules.addAll(
-                            modulesJson.map { module ->
-                                OnlineModuleEntity(module, repo.url, Blacklist.EMPTY)
-                            },
-                        )
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (e: Exception) {
-                    Timber.e("Error while fetching repository: %s", e.javaClass.simpleName)
-                }
+            val repos = database.repoDao().getAll().filter { it.enable }
+            repos.forEach { repo ->
+                modulesRepository.getRepo(repo) // Failure keeps the last good catalog in Room.
             }
-            onlineModules
+            database.repoDao().getAll().filter { it.enable && it.isCompatible }
+                .flatMap { database.onlineDao().getAllByUrl(it.url) }
         }
 
     private fun isNewerVersion(

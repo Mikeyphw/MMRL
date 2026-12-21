@@ -8,6 +8,9 @@ import com.dergoogler.mmrl.database.entity.VersionItemEntity
 
 @Dao
 interface VersionDao {
+    @Query("SELECT * FROM versions WHERE id = :id AND repoUrl = :repoUrl ORDER BY versionCode DESC")
+    suspend fun getByIdAndUrl(id: String, repoUrl: String): List<VersionItemEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(list: List<VersionItemEntity>)
 

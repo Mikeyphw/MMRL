@@ -12,6 +12,8 @@ data class VersionItemEntity(
     val versionCode: Int,
     val zipUrl: String,
     val changelog: String,
+    val size: Int? = null,
+    val sourceProvenance: String? = null,
 ) {
     constructor(
         original: VersionItem,
@@ -25,6 +27,8 @@ data class VersionItemEntity(
         versionCode = original.versionCode,
         zipUrl = original.zipUrl,
         changelog = original.changelog,
+        size = original.size,
+        sourceProvenance = original.sourceProvenance,
     )
 
     fun toItem() =
@@ -35,5 +39,7 @@ data class VersionItemEntity(
             versionCode = versionCode,
             zipUrl = zipUrl,
             changelog = changelog,
+            size = size,
+            sourceProvenance = sourceProvenance,
         )
 }
