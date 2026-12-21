@@ -66,7 +66,7 @@ data class GitHubSourceSpec(
                         else -> return null
                     }
                 if (!parts.subList(1, 3).all(::safeSegment)) return null
-                return GitHubSourceSpec(parts[1], parts[2], mode)
+                return GitHubSourceSpec(canonicalSegment(parts[1]), canonicalSegment(parts[2]), mode)
             }
 
             if (uri.host.equals("github.com", ignoreCase = true) && parts.size >= 6 && parts.take(2).all(::safeSegment)) {
@@ -75,7 +75,7 @@ data class GitHubSourceSpec(
                         parts.drop(2).take(2) == listOf("releases", "download") -> GitHubSourceMode.RELEASE
                         else -> return null
                     }
-                return GitHubSourceSpec(parts[0], parts[1], mode)
+                return GitHubSourceSpec(canonicalSegment(parts[0]), canonicalSegment(parts[1]), mode)
             }
 
             return null
@@ -106,8 +106,8 @@ data class GitHubSourceSpec(
                     else -> GitHubSourceMode.RELEASE
                 }
             return GitHubSourceSpec(
-                owner = parts[0].lowercase(Locale.ROOT),
-                repository = parts[1].removeSuffix(".git").lowercase(Locale.ROOT),
+                owner = canonicalSegment(parts[0]),
+                repository = canonicalSegment(parts[1].removeSuffix(".git")),
                 mode = mode,
                 includePreReleases = parameters["includePreReleases"].equals("true", ignoreCase = true),
                 regex = parameters["regex"].orEmpty(),
@@ -124,6 +124,10 @@ data class GitHubSourceSpec(
         private fun validHttps(uri: URI): Boolean =
             uri.scheme.equals("https", true) && uri.userInfo == null && uri.fragment == null &&
                 (uri.port == -1 || uri.port == 443)
+
+        // GitHub owner/repository identity is case-insensitive; asset names, tags and
+        // selection rules are not. Normalize only identity segments at every ingress.
+        private fun canonicalSegment(value: String): String = value.lowercase(Locale.ROOT)
 
         private fun safeSegment(value: String): Boolean =
             value.isNotEmpty() && value != "." && value != ".." &&
