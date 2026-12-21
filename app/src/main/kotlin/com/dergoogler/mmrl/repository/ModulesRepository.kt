@@ -1,5 +1,10 @@
 package com.dergoogler.mmrl.repository
 
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import com.dergoogler.mmrl.github.GitHubTokenStore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.dergoogler.mmrl.database.entity.Repo
 import com.dergoogler.mmrl.network.NetworkPolicy
 import com.dergoogler.mmrl.network.runRequest
@@ -18,7 +23,11 @@ class ModulesRepository
     @Inject
     constructor(
         private val localRepository: LocalRepository,
+        @ApplicationContext context: Context,
     ) {
+        private val githubTokenStore = GitHubTokenStore(context)
+        private val refreshMutex = Mutex()
+
         suspend fun getLocalAll() =
             withContext(Dispatchers.IO) {
                 with(PlatformManager.moduleManager.modules) {
@@ -45,15 +54,18 @@ class ModulesRepository
 
         suspend fun getRepo(repo: Repo, allowCreate: Boolean = false) =
             withContext(Dispatchers.IO) {
+                refreshMutex.withLock {
                 try {
-                    val catalog = RepositorySourceLoader.load(repo.url).getOrThrow()
-                    localRepository.replaceCatalog(repo, catalog, allowCreate)
-                    Result.success(catalog)
+                    val generation = RepositorySourceLoader.loadGeneration(repo.url, githubTokenStore.getToken()).getOrThrow()
+                    localRepository.replaceCatalog(repo, generation.catalog, allowCreate, generation.complete)
+                    if (!generation.complete) Result.failure(IllegalStateException("Partial catalog refresh: ${generation.failures} entries unavailable; cached modules retained"))
+                    else Result.success(generation.catalog)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     Timber.e("getRepo failed: %s (%s)", NetworkPolicy.safeRequestOrigin(repo.url), error.javaClass.simpleName)
                     Result.failure(error)
+                }
                 }
             }
 

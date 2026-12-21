@@ -5,12 +5,12 @@ Retain root module management, native GitHub and KernelSU-style sources, reliabl
 ## Overlays
 | Overlay | Acceptance scope | Status |
 | --- | --- | --- |
-| OV01 | Independent identity, dependency availability, hosted baseline | IN_PROGRESS |
-| OV02 | Hybrid patch reconstruction, ownership, exact intermediate/final trees, CI | IN_PROGRESS |
-| OV03 | Module identity, provenance, network foundations | IN_PROGRESS |
-| OV04 | Native and KernelSU catalog adapter compatibility | PLANNED |
-| OV05 | Native GitHub release and nightly sources, selection and artifact policies | PLANNED |
-| OV06 | Refresh, cached fallback, partial failure and scheduling | PLANNED |
+| OV01 | Independent identity, dependency availability, hosted baseline | CI_PASSED / MERGED |
+| OV02 | Hybrid patch reconstruction, ownership, exact intermediate/final trees, CI | CI_PASSED / MERGED |
+| OV03 | Module identity, provenance, network foundations | CI_PASSED / MERGED |
+| OV04 | Native and KernelSU catalog adapter compatibility | IN_PROGRESS / HOSTED CHECKS PENDING |
+| OV05 | Native GitHub release and nightly sources, selection and artifact policies | IN_PROGRESS / HOSTED CHECKS PENDING |
+| OV06 | Refresh, cached fallback, partial failure and scheduling | IN_PROGRESS / HOSTED CHECKS PENDING |
 | OV07 | Atomic downloads, verification, publication and reuse | PLANNED |
 | OV08 | Two-slot queue, progress, cancellation and batch results | PLANNED |
 | OV09 | Background execution, crash/reboot reconciliation, durable active state | PLANNED |

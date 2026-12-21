@@ -144,10 +144,7 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <service
-            android:name="${__packageName__}.service.RepositoryService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
+
 
         <service
             android:name="${__packageName__}.service.ModuleService"

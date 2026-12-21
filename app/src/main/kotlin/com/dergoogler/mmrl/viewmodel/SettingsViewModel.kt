@@ -11,6 +11,7 @@ import com.dergoogler.mmrl.model.online.Blacklist
 import com.dergoogler.mmrl.platform.PlatformManager
 import com.dergoogler.mmrl.repository.LocalRepository
 import com.dergoogler.mmrl.repository.ModulesRepository
+import com.dergoogler.mmrl.service.RepositoryService
 import com.dergoogler.mmrl.utils.BlurUtil
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.first
@@ -123,6 +124,7 @@ class SettingsViewModel
         fun setAutoUpdateReposInterval(value: Long) {
             viewModelScope.launch {
                 userPreferencesRepository.setAutoUpdateReposInterval(value)
+                if (userPreferencesRepository.data.first().repositoryServiceEnabled) RepositoryService.start(getApplication<Application>(), value)
             }
         }
 
@@ -293,6 +295,9 @@ class SettingsViewModel
         fun setRepositoryServiceEnabled(value: Boolean) {
             viewModelScope.launch {
                 userPreferencesRepository.setRepositoryServiceEnabled(value)
+                val context = getApplication<Application>()
+                if (value) RepositoryService.start(context, userPreferencesRepository.data.first().autoUpdateReposInterval)
+                else RepositoryService.stop(context)
             }
         }
 

@@ -51,6 +51,29 @@ class CatalogPersistenceTest {
     )
 
     @Test
+    fun partialRefreshRetainsUnobservedRowsAndProvenance() = runBlocking {
+        val repo = Repo("https://a.example")
+        val first = catalog(1, "a.example")
+        val previous = first.modules.single()
+        val other = previous.copy(id = "other.module")
+        repository.replaceCatalog(repo, first.copy(modules = listOf(previous, other)), allowCreate = true)
+        val next = catalog(2, "a.example")
+        val observed = next.modules.single().let { it.copy(versions = it.versions.map { v ->
+            v.copy(size = 123, sourceProvenance = "commit=exact")
+        }) }
+        repository.replaceCatalog(repo, next.copy(modules = listOf(observed)), complete = false)
+        assertEquals(2, repository.getOnlineAllByUrl(repo.url).size)
+        val refreshed = repository.getOnlineByIdAndUrl(observed.id, repo.url).versions.single()
+        assertEquals(123, refreshed.size)
+        assertEquals("commit=exact", refreshed.sourceProvenance)
+        val conflicting = observed.copy(track = TrackJson("GIT", source = "https://github.com/other/repo"))
+        repository.replaceCatalog(repo, next.copy(modules = listOf(conflicting)), complete = false)
+        assertEquals("", repository.getOnlineByIdAndUrl(observed.id, repo.url).track.source)
+        repository.replaceCatalog(repo, next.copy(modules = listOf(observed)), complete = true)
+        assertEquals(listOf(observed.id), repository.getOnlineAllByUrl(repo.url).map { it.id })
+    }
+
+    @Test
     fun sourceOwnershipAndRollback() = runBlocking {
         val a = Repo("https://a.example")
         val b = Repo("https://b.example")

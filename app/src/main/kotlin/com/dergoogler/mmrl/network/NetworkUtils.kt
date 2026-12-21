@@ -87,12 +87,28 @@ object NetworkUtils {
             .client(client)
     }
 
+    private fun githubRequest(url: String, token: String?, accept: String): Request {
+        val builder = Request.Builder().url(url)
+        val uri = java.net.URI(url)
+        if (NetworkPolicy.isHttpsUrl(url) && uri.host.equals("api.github.com", true) &&
+            (uri.port == -1 || uri.port == 443)) {
+            builder.header("Accept", accept)
+            builder.header("X-GitHub-Api-Version", "2022-11-28")
+            token?.trim()?.takeIf(String::isNotBlank)?.let {
+                builder.header("Authorization", "Bearer $it")
+                builder.cacheControl(okhttp3.CacheControl.Builder().noCache().noStore().build())
+            }
+        }
+        return builder.build()
+    }
+
     suspend fun <T> request(
         url: String,
+        githubToken: String? = null,
         get: (ResponseBody, Headers) -> T,
     ): Result<T> = try {
         require(NetworkPolicy.isHttpsUrl(url)) { "Network request requires an HTTPS URL without credentials" }
-        val request = Request.Builder().url(url).build()
+        val request = githubRequest(url, githubToken, "application/vnd.github+json")
         createOkHttpClient().newCall(request).awaitResult(get)
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -133,9 +149,10 @@ object NetworkUtils {
         url: String,
         output: OutputStream,
         onProgress: (Float) -> Unit,
+        githubToken: String? = null,
     ) = output.use { sink ->
         if (!NetworkPolicy.isHttpsUrl(url)) return@use Result.failure(IllegalArgumentException("Download requires an HTTPS URL"))
-        val call = createOkHttpClient().newCall(Request.Builder().url(url).build())
+        val call = createOkHttpClient().newCall(githubRequest(url, githubToken, "application/octet-stream"))
         call.timeout().timeout(30, TimeUnit.MINUTES)
         call.awaitResult { body, headers ->
             val buffer = ByteArray(8192)

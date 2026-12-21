@@ -177,12 +177,17 @@ class LocalRepository
         }
 
         /** Persist metadata and all source-owned rows together, or retain the prior catalog. */
-        suspend fun replaceCatalog(repo: Repo, catalog: ModulesJson, allowCreate: Boolean = false) = database.withTransaction {
+        suspend fun replaceCatalog(repo: Repo, catalog: ModulesJson, allowCreate: Boolean = false, complete: Boolean = true) = database.withTransaction {
             val current = repoDao.getAll().firstOrNull { it.url == repo.url }
             check(current != null || allowCreate) { "Repository was removed before refresh completed" }
-            repoDao.insert((current ?: repo).copy(catalog))
+            val previous = if (complete) emptyList() else onlineDao.getAllByUrl(repo.url).map {
+                it.toModule(versionDao.getByIdAndUrl(it.id, repo.url).map { version -> version.toItem() })
+            }
+            val merged = mergePartialCatalog(previous, catalog.modules, complete)
+            val effective = catalog.copy(modules = merged)
+            repoDao.insert((current ?: repo).copy(effective))
             deleteOnlineByUrl(repo.url)
-            insertOnline(catalog.modules, repo.url)
+            insertOnline(merged, repo.url)
         }
 
         suspend fun removeCatalog(repo: Repo) = database.withTransaction {

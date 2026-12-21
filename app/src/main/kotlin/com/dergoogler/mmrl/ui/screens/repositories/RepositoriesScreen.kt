@@ -5,6 +5,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AlertDialog
+import com.dergoogler.mmrl.github.GitHubSourceSpec
+import com.dergoogler.mmrl.github.GitHubSourceMode
+import com.dergoogler.mmrl.github.GitHubArtifactStrategy
+import com.dergoogler.mmrl.repository.normalizeRepositoryUrlInput
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -116,7 +126,7 @@ fun RepositoriesScreen() =
                     repoUrl = it
                     viewModel.insert(it) { e ->
                         failure = true
-                        message = e.stackTraceToString()
+                        message = e.message ?: "Repository operation failed"
                     }
                 },
             )
@@ -202,7 +212,7 @@ fun RepositoriesScreen() =
             PullToRefreshBox(
                 state = pullToRefreshState,
                 isRefreshing = state.isRefreshing,
-                onRefresh = viewModel::getRepoAll,
+                onRefresh = { viewModel.getRepoAll { e -> failure = true; message = e.message.orEmpty() } },
                 indicator = {
                     Indicator(
                         modifier =
@@ -248,55 +258,91 @@ fun RepositoriesScreen() =
     }
 
 @Composable
-private fun AddDialog(
-    onClose: () -> Unit,
-    onAdd: (String) -> Unit,
-) {
-    var domain by remember { mutableStateOf("") }
+private fun SourceRule(label: String, value: String, change: (String) -> Unit) {
+    OutlinedTextField(value, change, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+}
 
-    val onDone: () -> Unit = {
-        onAdd("https://$domain/")
-        onClose()
-    }
-
-    TextFieldDialog(
+@Composable
+private fun AddDialog(onClose: () -> Unit, onAdd: (String) -> Unit) {
+    var input by remember { mutableStateOf("") }
+    var spec by remember { mutableStateOf<GitHubSourceSpec?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var advanced by remember { mutableStateOf(false) }
+    val selected = spec
+    AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(text = stringResource(id = R.string.repo_add_dialog_title)) },
+        title = { Text(stringResource(R.string.repo_add_dialog_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = input, onValueChange = { value ->
+                        input = value
+                        error = null
+                        spec = runCatching {
+                            GitHubSourceSpec.fromSourceUrl(normalizeRepositoryUrlInput(value))
+                        }.getOrNull()
+                    },
+                    label = { Text("Repository or GitHub URL") },
+                    placeholder = { Text("https://github.com/owner/repo") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (selected != null) {
+                    Row {
+                        TextButton(onClick = { spec = selected.copy(mode = GitHubSourceMode.RELEASE) }) {
+                            Text(if (selected.mode == GitHubSourceMode.RELEASE) "✓ Releases" else "Releases")
+                        }
+                        TextButton(onClick = { spec = selected.copy(mode = GitHubSourceMode.NIGHTLY) }) {
+                            Text(if (selected.mode == GitHubSourceMode.NIGHTLY) "✓ Nightly" else "Nightly")
+                        }
+                    }
+                    if (selected.mode == GitHubSourceMode.RELEASE) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(selected.includePreReleases, onCheckedChange = { spec = selected.copy(includePreReleases = it) })
+                            Text("Include pre-releases")
+                        }
+                    } else {
+                        Text("Actions downloads may require a GitHub token in Settings → Other.")
+                    }
+                    TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide selection rules" else "Selection rules") }
+                    if (advanced) {
+                        val nightly = selected.mode == GitHubSourceMode.NIGHTLY
+                        SourceRule("File regex", selected.regex) { spec = selected.copy(regex = it) }
+                        if (nightly) {
+                            SourceRule("Artifact regex", selected.artifactRegex) { spec = selected.copy(artifactRegex = it) }
+                            SourceRule("Branch regex", selected.branchRegex) { spec = selected.copy(branchRegex = it) }
+                            SourceRule("Workflow regex", selected.workflowRegex) { spec = selected.copy(workflowRegex = it) }
+                        } else {
+                            SourceRule("Asset regex", selected.assetRegex) { spec = selected.copy(assetRegex = it) }
+                        }
+                        SourceRule("Reject regex", selected.rejectRegex) { spec = selected.copy(rejectRegex = it) }
+                        SourceRule("Preferred variant regex", selected.preferredVariantRegex) { spec = selected.copy(preferredVariantRegex = it) }
+                        if (nightly) {
+                            TextButton(onClick = {
+                                val strategies = GitHubArtifactStrategy.entries
+                                spec = selected.copy(artifactStrategy = strategies[(selected.artifactStrategy.ordinal + 1) % strategies.size])
+                            }) { Text("Archive strategy: ${selected.artifactStrategy.queryValue}") }
+                        }
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
         confirmButton = {
-            TextButton(
-                onClick = onDone,
-                enabled = domain.isNotBlank(),
-            ) {
-                Text(text = stringResource(id = R.string.repo_add_dialog_add))
-            }
+            TextButton(enabled = input.isNotBlank(), onClick = {
+                try {
+                    val normalized = normalizeRepositoryUrlInput(input)
+                    val source = selected ?: GitHubSourceSpec.fromSourceUrl(normalized)
+                    onAdd(source?.sourceUrl ?: normalized)
+                    onClose()
+                } catch (e: Exception) {
+                    error = e.message ?: "Invalid repository URL"
+                }
+            }) { Text(stringResource(R.string.repo_add_dialog_add)) }
         },
-        dismissButton = {
-            TextButton(
-                onClick = onClose,
-            ) {
-                Text(text = stringResource(id = R.string.dialog_cancel))
-            }
-        },
-    ) { focusRequester ->
-        OutlinedTextField(
-            modifier = Modifier.focusRequester(focusRequester),
-            textStyle = MaterialTheme.typography.bodyLarge,
-            value = domain,
-            onValueChange = { domain = it },
-            prefix = { Text(text = "https://") },
-            singleLine = false,
-            keyboardOptions =
-                KeyboardOptions(
-                    keyboardType = KeyboardType.Text,
-                    imeAction = ImeAction.Done,
-                ),
-            keyboardActions =
-                KeyboardActions {
-                    if (domain.isNotBlank()) onDone()
-                },
-            shape = RoundedCornerShape(15.dp),
-        )
-    }
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.dialog_cancel)) } },
+    )
 }
 
 @Composable

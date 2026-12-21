@@ -86,6 +86,9 @@ class BulkInstallViewModel
                         DownloadService.TaskItem(
                             key = item.hashCode(),
                             url = item.zipUrl,
+                        sourceUrl = item.repoUrl,
+                        sourceProvenance = item.sourceProvenance,
+                        expectedModuleId = it.id,
                             filename = filename,
                             title = it.name,
                             desc = item.versionDisplay,

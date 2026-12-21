@@ -22,7 +22,8 @@ open class MMRLLifecycleService : LifecycleService() {
     @Inject
     lateinit var modulesRepository: ModulesRepository
 
-    val database get() = AppDatabase.build(applicationContext)
+    @Inject
+    lateinit var database: AppDatabase
 
     @StringRes
     open val title: Int = 0
