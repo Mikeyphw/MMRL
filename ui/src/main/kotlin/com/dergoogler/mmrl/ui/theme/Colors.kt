@@ -10,22 +10,8 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import com.dergoogler.mmrl.ui.theme.color.AlmondBlossomDarkScheme
-import com.dergoogler.mmrl.ui.theme.color.AlmondBlossomLightScheme
-import com.dergoogler.mmrl.ui.theme.color.JeufosseDarkScheme
-import com.dergoogler.mmrl.ui.theme.color.JeufosseLightScheme
 import com.dergoogler.mmrl.ui.theme.color.MMRLBaseDarkScheme
 import com.dergoogler.mmrl.ui.theme.color.MMRLBaseLightScheme
-import com.dergoogler.mmrl.ui.theme.color.PlainAuversDarkScheme
-import com.dergoogler.mmrl.ui.theme.color.PlainAuversLightScheme
-import com.dergoogler.mmrl.ui.theme.color.PoppyFieldDarkScheme
-import com.dergoogler.mmrl.ui.theme.color.PoppyFieldLightScheme
-import com.dergoogler.mmrl.ui.theme.color.PourvilleDarkScheme
-import com.dergoogler.mmrl.ui.theme.color.PourvilleLightScheme
-import com.dergoogler.mmrl.ui.theme.color.SoleilLevantDarkScheme
-import com.dergoogler.mmrl.ui.theme.color.SoleilLevantLightScheme
-import com.dergoogler.mmrl.ui.theme.color.WildRosesDarkScheme
-import com.dergoogler.mmrl.ui.theme.color.WildRosesLightScheme
 
 sealed class Colors(
     val id: Int,
@@ -42,80 +28,25 @@ sealed class Colors(
         ) {
         companion object {
             @Suppress("ConstPropertyName")
-            const val id = -1
+            const val id = MonetThemePolicy.DYNAMIC_ID
         }
     }
 
-    data object Pourville : Colors(
-        id = 0,
-        lightColorScheme = PourvilleLightScheme,
-        darkColorScheme = PourvilleDarkScheme,
-    )
-
-    data object SoleilLevant : Colors(
-        id = 1,
-        lightColorScheme = SoleilLevantLightScheme,
-        darkColorScheme = SoleilLevantDarkScheme,
-    )
-
-    data object Jeufosse : Colors(
-        id = 2,
-        lightColorScheme = JeufosseLightScheme,
-        darkColorScheme = JeufosseDarkScheme,
-    )
-
-    data object PoppyField : Colors(
-        id = 3,
-        lightColorScheme = PoppyFieldLightScheme,
-        darkColorScheme = PoppyFieldDarkScheme,
-    )
-
-    data object AlmondBlossom : Colors(
-        id = 4,
-        lightColorScheme = AlmondBlossomLightScheme,
-        darkColorScheme = AlmondBlossomDarkScheme,
-    )
-
-    data object PlainAuvers : Colors(
-        id = 5,
-        lightColorScheme = PlainAuversLightScheme,
-        darkColorScheme = PlainAuversDarkScheme,
-    )
-
-    data object WildRoses : Colors(
-        id = 6,
-        lightColorScheme = WildRosesLightScheme,
-        darkColorScheme = WildRosesDarkScheme,
-    )
-
     data object MMRLBase : Colors(
-        id = 7,
+        id = MonetThemePolicy.FALLBACK_ID,
         lightColorScheme = MMRLBaseLightScheme,
         darkColorScheme = MMRLBaseDarkScheme,
     )
 
     companion object {
-        private val mColors
-            get() =
-                listOf(
-                    Pourville,
-                    SoleilLevant,
-                    Jeufosse,
-                    PoppyField,
-                    AlmondBlossom,
-                    PlainAuvers,
-                    WildRoses,
-                    MMRLBase,
-                )
-
-        fun getColorIds(): List<Int> = mColors.map { it.id }
-
+        /** Legacy persisted IDs are accepted without ever selecting a custom palette. */
         @JvmStatic
         fun Context.getThemeColor(id: Int): Colors =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && id == Dynamic.id) {
+            if (MonetThemePolicy.resolve(Build.VERSION.SDK_INT, id) == Dynamic.id &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Dynamic(this)
             } else {
-                mColors[id]
+                MMRLBase
             }
 
         fun Context.getColorScheme(

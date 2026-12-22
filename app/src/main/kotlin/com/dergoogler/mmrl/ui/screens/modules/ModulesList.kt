@@ -1,6 +1,13 @@
 package com.dergoogler.mmrl.ui.screens.modules
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.AssistChip
+import com.dergoogler.mmrl.model.unified.BrowserRow
+import com.dergoogler.mmrl.model.unified.BrowserBadgeAction
+import com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -118,6 +125,10 @@ internal fun InstalledModuleCard(
     isProviderAlive: Boolean,
     selectedUpdate: VersionItem? = null,
     useUnifiedSelection: Boolean = false,
+    row: BrowserRow? = null,
+    compact: Boolean = false,
+    onBadgeAction: (BrowserBadgeAction) -> Unit = {},
+    onCopyEvidence: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val module = LocalModule.current
@@ -144,7 +155,7 @@ internal fun InstalledModuleCard(
     }
 
     val isActionEnabled = remember(isProviderAlive, module.state) {
-        isProviderAlive && module.state != State.REMOVE && module.state != State.DISABLE
+        isProviderAlive && module.state == State.ENABLE
     }
 
     val isBlacklisted = Blacklist.blocksModule(userPreferences.blacklistAlerts, blacklist, module.id.id)
@@ -161,6 +172,7 @@ internal fun InstalledModuleCard(
     val progress = viewModel.getProgress(item, module.id.id)
 
     var open by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
 
     VersionItemBottomSheetIfNeeded(
         open = open,
@@ -191,23 +203,56 @@ internal fun InstalledModuleCard(
             Switch(
                 checked = isModuleSwitchChecked,
                 onCheckedChange = ops.toggle,
-                enabled = isModuleEnabled,
+                enabled = isModuleEnabled && !ops.isOpsRunning,
             )
         },
         indicator = {
-            when (module.state) {
-                State.REMOVE -> StateIndicator(R.drawable.trash)
-                State.UPDATE -> StateIndicator(R.drawable.device_mobile_down)
-                else -> {}
+            if (row == null) {
+                when (module.state) {
+                    State.REMOVE -> StateIndicator(R.drawable.trash)
+                    State.UPDATE -> StateIndicator(R.drawable.device_mobile_down)
+                    else -> {}
+                }
             }
         },
+        compact = compact,
         policyContent = {
-            TextButton(onClick = { editingPolicy = true }) { Text(policy?.statusLabel() ?: if (legacyIgnored) "Legacy update notifications off" else "Version policy: following latest") }
+            if (row != null) {
+                ModuleBadges(row) { action ->
+                    when (action) {
+                        BrowserBadgeAction.POLICY -> editingPolicy = true
+                        BrowserBadgeAction.UPDATE -> if (item != null) open = true else onBadgeAction(action)
+                        else -> onBadgeAction(action)
+                    }
+                }
+            } else if ((policy != null && policy.mode != ModuleVersionPolicyMode.FOLLOW_LATEST) || legacyIgnored) {
+                AssistChip(onClick = { editingPolicy = true }, label = { Text(policy?.statusLabel() ?: "Updates muted") })
+            }
+        },
+        overflowContent = {
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(painterResource(R.drawable.dots_vertical), contentDescription = "Module options")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Version policy") }, onClick = { menuOpen = false; editingPolicy = true })
+                    if (row != null) {
+                        DropdownMenuItem(text = { Text("Module details") }, onClick = { menuOpen = false; onBadgeAction(BrowserBadgeAction.INSTALLED) })
+                        if (row.variants.isNotEmpty() || row.directUrl != null) {
+                            DropdownMenuItem(text = { Text("Sources") }, onClick = { menuOpen = false; onBadgeAction(BrowserBadgeAction.SOURCES) })
+                        }
+                        if (row.problems.isNotEmpty()) {
+                            DropdownMenuItem(text = { Text("Problems") }, onClick = { menuOpen = false; onBadgeAction(BrowserBadgeAction.PROBLEMS) })
+                        }
+                        DropdownMenuItem(text = { Text("Copy evidence") }, onClick = { menuOpen = false; onCopyEvidence() })
+                    }
+                }
+            }
         },
         startTrailingButton = {
             module.hasAction.rememberTrue {
                 ActionButton(
-                    enabled = isActionEnabled,
+                    enabled = isActionEnabled && !ops.isOpsRunning,
                     onClick =
                         remember {
                             {
@@ -221,7 +266,7 @@ internal fun InstalledModuleCard(
             }
         },
         trailingButton = {
-            item?.let { itm ->
+            item?.takeIf { row == null }?.let { itm ->
                 val hasUpdate = remember(itm, module.versionCode) {
                     itm.versionCode > module.versionCode
                 }
@@ -248,7 +293,7 @@ internal fun InstalledModuleCard(
 
             RemoveOrRestore(
                 module = module,
-                enabled = isRemoveOrRestoreEnabled,
+                enabled = isRemoveOrRestoreEnabled && !ops.isOpsRunning,
                 onClick = ops.change,
             )
         },
@@ -364,7 +409,7 @@ private fun ActionButton(
         Icon(
             modifier = iconSize,
             painter = painterResource(id = R.drawable.player_play),
-            contentDescription = null,
+            contentDescription = "Run module action",
         )
     }
 }

@@ -58,6 +58,8 @@ data class BrowserRow(
     val update: VersionItem?,
     val problems: Set<BrowserProblem>,
     val sourceOnly: BrowserRepository? = null,
+    val legacyIgnored: Boolean = false,
+    val policyUnavailable: Boolean = false,
 ) {
     val local get() = installed.singleOrNull()
     val sources: Set<BrowserSource> get() = buildSet {
@@ -113,12 +115,12 @@ object UnifiedBrowser {
                 if (locals.any { it.state == State.UPDATE }) add(BrowserProblem.UPDATE_PENDING)
                 if (locals.any { it.state == State.DISABLE }) add(BrowserProblem.DISABLED)
                 if (locals.any { it.state == State.REMOVE }) add(BrowserProblem.REMOVAL_PENDING)
-                if (local != null && latest != null && update != latest) add(BrowserProblem.POLICY_BLOCKED)
+                if (policyError || (local != null && latest != null && update != latest)) add(BrowserProblem.POLICY_BLOCKED)
                 if (id in blacklisted) add(BrowserProblem.BLACKLISTED)
                 if (locals.isNotEmpty() && !device.alive) add(BrowserProblem.PROVIDER_OFFLINE)
             }
             BrowserRow("module:$id", id, local?.name ?: locals.firstOrNull()?.name ?: sources.first().module.name,
-                locals, sources, url, directItem, policies[id], latest, update.takeUnless { BrowserProblem.AMBIGUOUS_ID in problems }, problems)
+                locals, sources, url, directItem, policies[id], latest, update.takeUnless { BrowserProblem.AMBIGUOUS_ID in problems }, problems, legacyIgnored = id in ignored, policyUnavailable = policyError)
         }
         return rows + repositories.filter { it.modules.isEmpty() }.map { repo ->
             BrowserRow("source:${repo.repo.url}", "", repo.title, emptyList(), emptyList(), null, null, null, null, null,

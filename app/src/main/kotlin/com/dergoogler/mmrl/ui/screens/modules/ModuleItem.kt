@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -95,6 +96,8 @@ fun ModuleItem(
         @Composable()
         (LiteRowScope.() -> Unit),
     policyContent: (@Composable () -> Unit)? = null,
+    overflowContent: (@Composable () -> Unit)? = null,
+    compact: Boolean = false,
     isBlacklisted: Boolean = false,
     isProviderAlive: Boolean,
 ) {
@@ -113,14 +116,14 @@ fun ModuleItem(
         }
 
     val isWebUIXNotInstalled =
-        remember(context) {
+        remember(context, userPreferences.webuixPackageName) {
             !context.isPackageInstalled(userPreferences.webuixPackageName)
         }
 
     val launch = userPreferences.webUILauncher(context, module)
 
     val clicker: (() -> Unit)? =
-        remember(canWenUIAccessed) {
+        remember(canWenUIAccessed, isWebUIXNotInstalled, launch) {
             canWenUIAccessed nullable jump@{
                 if (isWebUIXNotInstalled) {
                     requiredAppBottomSheet = true
@@ -144,7 +147,8 @@ fun ModuleItem(
                     width = 1.dp,
                     color = MaterialTheme.colorScheme.errorContainer,
                 ),
-        onClick = clicker,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
     ) {
         indicator.nullable {
             Absolute(
@@ -192,7 +196,7 @@ fun ModuleItem(
                     spaceBetweenItem = 2.dp,
                 ) {
                     val name =
-                        remember {
+                        remember(module) {
                             module.config.name ?: module.name
                         }
 
@@ -253,6 +257,7 @@ fun ModuleItem(
                 }
 
                 switch?.invoke()
+                overflowContent?.invoke()
             }
 
             val bbEnabled =
@@ -270,7 +275,7 @@ fun ModuleItem(
                 text = desc,
                 bbEnabled = bbEnabled,
                 style = MaterialTheme.typography.bodySmall,
-                maxLines = 5,
+                maxLines = if (compact) 2 else 5,
                 overflow = TextOverflow.Ellipsis,
                 textDecoration = decoration,
                 color = MaterialTheme.colorScheme.outline,
@@ -334,6 +339,11 @@ fun ModuleItem(
                         .fillMaxWidth(),
                 verticalAlignment = VerticalAlignment.Center,
             ) {
+                if (clicker != null) {
+                    IconButton(onClick = clicker) {
+                        Icon(painterResource(R.drawable.sandbox), contentDescription = "Open module WebUI or configuration")
+                    }
+                }
                 startTrailingButton?.invoke(this)
                 Spacer(modifier = Modifier.weight(1f))
                 trailingButton.invoke(this)

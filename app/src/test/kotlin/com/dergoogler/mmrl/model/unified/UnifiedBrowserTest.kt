@@ -110,4 +110,47 @@ class UnifiedBrowserTest {
         assertFalse(rows(locals = listOf(local("Mod")), repos = listOf(source), blacklisted = blocked).single().canUpdate)
         assertTrue(rows(locals = listOf(local("Mod")), repos = listOf(source), blacklisted = Blacklist.blockedIds(false, entries)).single().canUpdate)
     }
+
+    @Test fun oneCardKindKeepsInstalledControlsIndependentOfTab() {
+        val source = repo("https://example.org/a")
+        val row = rows(repos = listOf(source)).single()
+        for (tab in BrowserPresentation.primaryViews) {
+            val displayed = UnifiedBrowser.filter(listOf(row), tab, "").single()
+            assertEquals(BrowserCardKind.INSTALLED, BrowserPresentation.cardKind(displayed, true))
+        }
+        assertEquals(BrowserCardKind.SUMMARY, BrowserPresentation.cardKind(row, false))
+        val collision = rows(locals = listOf(local("mod"), local("MOD")), repos = listOf(source)).single()
+        assertEquals(BrowserCardKind.SUMMARY, BrowserPresentation.cardKind(collision, true))
+        assertEquals(BrowserCardKind.SUMMARY, BrowserPresentation.cardKind(rows(locals = emptyList(), repos = listOf(source)).single(), true))
+    }
+
+    @Test fun badgeActionsDoNotExposeVerboseDefaultPolicyOrIneligibleUpdates() {
+        val a = repo("https://example.org/a", 2)
+        val b = repo("https://github.com/owner/repo?mmrlSource=nightly", 3)
+        val row = rows(repos = listOf(a, b)).single()
+        val badges = BrowserPresentation.badges(row).associateBy { it.action }
+        assertEquals("2 sources", badges[BrowserBadgeAction.SOURCES]?.label)
+        assertEquals("Update available", badges[BrowserBadgeAction.UPDATE]?.label)
+        assertFalse(badges.containsKey(BrowserBadgeAction.POLICY))
+        val capped = rows(repos = listOf(a, b), policies = mapOf("mod" to ModuleVersionPolicy.maxCurrent("mod", "2", 2))).single()
+        assertEquals("Max v2", BrowserPresentation.badges(capped).single { it.action == BrowserBadgeAction.POLICY }.label)
+        val pinned = rows(repos = listOf(a), policies = mapOf("mod" to ModuleVersionPolicy.pinCurrent("mod", "1", 1))).single()
+        val pinBadges = BrowserPresentation.badges(pinned)
+        assertEquals("Pinned", pinBadges.single { it.action == BrowserBadgeAction.POLICY }.label)
+        assertFalse(pinBadges.any { it.action == BrowserBadgeAction.UPDATE })
+        val muted = rows(repos = listOf(a), ignored = setOf("mod")).single()
+        assertEquals("Updates muted", BrowserPresentation.badges(muted).single { it.action == BrowserBadgeAction.POLICY }.label)
+    }
+
+    @Test fun installButtonOnlyOffersUsableExactSourceVariants() {
+        val a = repo("https://example.org/a", 2)
+        val b = repo("https://example.org/b", 4, enabled = false)
+        val c = repo("https://example.org/c", 5, minApi = 99)
+        val row = rows(locals = emptyList(), repos = listOf(a, b, c)).single()
+        assertEquals(listOf(a.repo.url), BrowserPresentation.installable(row).map { it.repository.repo.url })
+        assertTrue(BrowserPresentation.installable(rows(locals = emptyList(), repos = listOf(a), error = true).single()).isEmpty())
+        assertTrue(BrowserPresentation.installable(rows(locals = emptyList(), repos = listOf(a), blacklisted = setOf("mod")).single()).isEmpty())
+        val pinned = rows(locals = emptyList(), repos = listOf(a), policies = mapOf("mod" to ModuleVersionPolicy.pinCurrent("mod", "1", 1))).single()
+        assertTrue(BrowserPresentation.installable(pinned).isEmpty())
+    }
 }
