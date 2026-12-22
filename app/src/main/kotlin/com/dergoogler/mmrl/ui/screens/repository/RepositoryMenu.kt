@@ -1,6 +1,8 @@
 package com.dergoogler.mmrl.ui.screens.repository
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +26,7 @@ import com.dergoogler.mmrl.R
 import com.dergoogler.mmrl.datastore.model.Option
 import com.dergoogler.mmrl.datastore.model.RepoListMode
 import com.dergoogler.mmrl.datastore.model.RepositoryMenu
+import com.dergoogler.mmrl.datastore.model.RepositoryStatusFilter
 import com.dergoogler.mmrl.ui.component.BottomSheet
 import com.dergoogler.mmrl.ui.component.MenuChip
 import com.dergoogler.mmrl.ui.component.Segment
@@ -41,7 +44,7 @@ fun RepositoryMenu(setMenu: (RepositoryMenu) -> Unit) {
     ) {
         Icon(
             painter = painterResource(id = R.drawable.filter_outlined),
-            contentDescription = null,
+            contentDescription = "Repository filters",
         )
 
         if (open) {
@@ -80,7 +83,7 @@ private fun MenuBottomSheet(
     )
 
     Column(
-        modifier = Modifier.padding(all = 18.dp),
+        modifier = Modifier.verticalScroll(rememberScrollState()).padding(all = 18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
@@ -132,6 +135,20 @@ private fun MenuBottomSheet(
             }
         }
 
+        Text("Show modules", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            RepositoryStatusFilter.entries.forEach { filter ->
+                MenuChip(selected = menu.statusFilter == filter,
+                    onClick = { setMenu(menu.copy(statusFilter = filter)) },
+                    label = { Text(when (filter) {
+                        RepositoryStatusFilter.ALL -> "All"
+                        RepositoryStatusFilter.INSTALLED -> "Installed"
+                        RepositoryStatusFilter.NOT_INSTALLED -> "Not installed"
+                        RepositoryStatusFilter.UPDATES -> "Updates"
+                    }) })
+            }
+        }
+
         FlowRow(
             modifier =
                 Modifier
@@ -165,6 +182,7 @@ private fun MenuBottomSheet(
             )
 
             MenuChip(
+                enabled = menu.repoListMode == RepoListMode.Detailed,
                 selected = menu.showCover,
                 onClick = { setMenu(menu.copy(showCover = !menu.showCover)) },
                 label = { Text(text = stringResource(id = R.string.menu_show_cover)) },
@@ -190,7 +208,7 @@ private fun MenuBottomSheet(
 
             MenuChip(
                 selected = menu.showCategory,
-                onClick = { setMenu(menu.copy(showIcon = !menu.showCategory)) },
+                onClick = { setMenu(menu.copy(showCategory = !menu.showCategory)) },
                 label = { Text(text = stringResource(id = R.string.menu_show_category)) },
             )
 

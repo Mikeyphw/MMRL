@@ -5,6 +5,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.protobuf.ProtoNumber
 
 @Serializable
+enum class RepositoryStatusFilter { ALL, INSTALLED, NOT_INSTALLED, UPDATES }
+
+@Serializable
 data class RepositoryMenu
     @OptIn(ExperimentalSerializationApi::class)
     constructor(
@@ -21,4 +24,5 @@ data class RepositoryMenu
         @ProtoNumber(11) val repoListMode: RepoListMode = RepoListMode.Detailed,
         @ProtoNumber(12) val showCategory: Boolean = true,
         @ProtoNumber(13) val showStars: Boolean = true,
+        @ProtoNumber(14) val statusFilter: RepositoryStatusFilter = RepositoryStatusFilter.ALL,
     )

@@ -39,13 +39,11 @@ object BrowserPresentation {
         }
         if (row.problems.isNotEmpty()) {
             val label = if (row.problems.size == 1) when (row.problems.single()) {
-                BrowserProblem.DISABLED -> "Disabled"
                 BrowserProblem.UPDATE_PENDING -> "Reboot pending"
                 BrowserProblem.REMOVAL_PENDING -> "Removal pending"
                 BrowserProblem.BLACKLISTED -> "Blacklisted"
                 BrowserProblem.AMBIGUOUS_ID -> "Conflict"
                 BrowserProblem.PROVIDER_OFFLINE -> "Root offline"
-                BrowserProblem.NO_SOURCE -> "No source"
                 else -> "1 issue"
             } else "${row.problems.size} issues"
             add(BrowserBadge(label, BrowserBadgeAction.PROBLEMS, BrowserBadgeTone.WARNING))

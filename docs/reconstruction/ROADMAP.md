@@ -18,8 +18,8 @@ Retain root module management, native GitHub and KernelSU-style sources, reliabl
 | OV11 | Module inventory snapshots and accurate comparison | CI_PASSED / MERGED; DEVICE VERIFICATION PENDING |
 | OV12 | Unified browser domain and cross-source deduplication | CI_PASSED / MERGED; DEVICE VERIFICATION PENDING |
 | OV13 | Integrated unified browser UI and genuine actions | CI_PASSED / MERGED; DEVICE VERIFICATION PENDING |
-| OV14 | Flat module browser UI, improved navigation, density and accessibility | HOSTED / DEVICE VERIFICATION PENDING |
-| OV15 | Monet with pre-Android 12 fallback | HOSTED / DEVICE VERIFICATION PENDING |
+| OV14 | Flat module browser UI, improved navigation, density and accessibility | CI_PASSED / MERGED; UX hotfix hosted/device verification pending |
+| OV15 | Monet with pre-Android 12 fallback | CI_PASSED / MERGED; DEVICE VERIFICATION PENDING |
 | OV16 | Integrated acceptance and regression remediation | PLANNED |
 | OV17 | Upstream synchronization, replay, reversal and reconstruction qualification | PLANNED |
 | OV18 | Hosted builds, signing, instrumentation, device and release acceptance | PLANNED |

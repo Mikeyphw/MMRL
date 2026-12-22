@@ -54,6 +54,15 @@ class ModulesRepository
                     result.toMap()
                 }.stateIn(updateScope, SharingStarted.WhileSubscribed(5000), emptyMap())
         }
+        fun repositoryRows(url: String) = combine(
+            if (url.isBlank()) localRepository.getOnlineAllAsFlow() else localRepository.getOnlineAllByUrlAsFlow(url),
+            localRepository.getLocalAllAsFlow(), policyStore.policies,
+            localRepository.getUpdatableTagsAsFlow(), directUpdates,
+        ) { modules, inventory, policies, tags, direct ->
+            val ignored = tags.filterNot { it.updatable }.map { ModuleIdentity.canonical(it.id) }.toSet()
+            com.dergoogler.mmrl.model.online.RepositoryListing.project(modules, inventory, policies, ignored, policyStore.policyError != null, direct)
+        }
+
         val eligibleUpdates by lazy {
             combine(localRepository.getLocalAllAsFlow(), localRepository.getEnabledVersionsAsFlow(),
                 localRepository.getUpdatableTagsAsFlow(), policyStore.policies, directUpdates) { modules, versions, tags, policies, direct ->

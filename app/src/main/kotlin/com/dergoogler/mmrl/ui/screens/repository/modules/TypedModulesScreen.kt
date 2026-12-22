@@ -59,7 +59,7 @@ fun TypedModulesScreen(
     // Use rememberSaveable to persist scroll position across navigation
     val listState = rememberSaveableLazyListState(key = "typed_modules_${repo.url}_${type}_${query}")
 
-    val filterQuery = remember { query }
+    val filterQuery = query
 
     val filteredModules =
         remember(modules, filterQuery, type, searchQuery) {
@@ -79,16 +79,7 @@ fun TypedModulesScreen(
                         ModulesFilter.NAME -> m.name.equals(filterQuery, ignoreCase = true)
                     }
 
-                val searchMatches =
-                    if (searchQuery.isBlank()) {
-                        true
-                    } else {
-                        m.name.contains(searchQuery, ignoreCase = true) ||
-                            m.author.contains(searchQuery, ignoreCase = true) ||
-                            (m.categories?.any { it.contains(searchQuery, ignoreCase = true) } ?: false)
-                    }
-
-                typeMatches && searchMatches
+                typeMatches
             }
         }
 

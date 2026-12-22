@@ -893,7 +893,7 @@ index b7d7f5f87e9b3e8570534c02aa9e6d2bec33fb65..c227591294a8b2548f3266ec33da45ac
                  versionDao.deleteByUrl(repoUrl)
                  onlineDao.deleteByUrl(repoUrl)
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt b/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
-index f81edcdbf8a68be3b467385a82bfad7fd05db025..762a868f853451bf1139ba9e731535b401e9e7f7 100644
+index f81edcdbf8a68be3b467385a82bfad7fd05db025..bbc92e5483bbc9914133fde87b21bd365b042d85 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/repository/ModulesRepository.kt
 @@ -1,13 +1,30 @@
@@ -928,7 +928,7 @@ index f81edcdbf8a68be3b467385a82bfad7fd05db025..762a868f853451bf1139ba9e731535b4
  import timber.log.Timber
  import javax.inject.Inject
  import javax.inject.Singleton
-@@ -17,13 +34,81 @@ class ModulesRepository
+@@ -17,13 +34,90 @@ class ModulesRepository
      @Inject
      constructor(
          private val localRepository: LocalRepository,
@@ -952,6 +952,15 @@ index f81edcdbf8a68be3b467385a82bfad7fd05db025..762a868f853451bf1139ba9e731535b4
 +                    result.toMap()
 +                }.stateIn(updateScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 +        }
++        fun repositoryRows(url: String) = combine(
++            if (url.isBlank()) localRepository.getOnlineAllAsFlow() else localRepository.getOnlineAllByUrlAsFlow(url),
++            localRepository.getLocalAllAsFlow(), policyStore.policies,
++            localRepository.getUpdatableTagsAsFlow(), directUpdates,
++        ) { modules, inventory, policies, tags, direct ->
++            val ignored = tags.filterNot { it.updatable }.map { ModuleIdentity.canonical(it.id) }.toSet()
++            com.dergoogler.mmrl.model.online.RepositoryListing.project(modules, inventory, policies, ignored, policyStore.policyError != null, direct)
++        }
++
 +        val eligibleUpdates by lazy {
 +            combine(localRepository.getLocalAllAsFlow(), localRepository.getEnabledVersionsAsFlow(),
 +                localRepository.getUpdatableTagsAsFlow(), policyStore.policies, directUpdates) { modules, versions, tags, policies, direct ->
@@ -1014,7 +1023,7 @@ index f81edcdbf8a68be3b467385a82bfad7fd05db025..762a868f853451bf1139ba9e731535b4
                  }
              }
  
-@@ -42,20 +127,20 @@ class ModulesRepository
+@@ -42,20 +136,20 @@ class ModulesRepository
                      getRepo(it)
                  }
  
@@ -2110,6 +2119,19 @@ index 852553a1a416f6a158ff3850836ca3c1ec338650..8f69cfbcd387deb84bfbc5f4c804735f
              }
          }
      }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/providable/LocalUserPreferences.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/providable/LocalUserPreferences.kt
+index 5342721919e7cb526a17aa0e2aa528921724e668..3adf97ff457267cee94cfb6512f577e02e3c89ca 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/providable/LocalUserPreferences.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/providable/LocalUserPreferences.kt
+@@ -1,6 +1,4 @@
+ package com.dergoogler.mmrl.ui.providable
+ 
+-import androidx.compose.runtime.staticCompositionLocalOf
+-import com.dergoogler.mmrl.datastore.model.UserPreferences
+-
+-val LocalUserPreferences = staticCompositionLocalOf { UserPreferences() }
++// The application and datastore UI must observe the same provided preference instance.
++val LocalUserPreferences = com.dergoogler.mmrl.datastore.providable.LocalUserPreferences
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/remember/rememberLocalModule.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/remember/rememberLocalModule.kt
 index e81be9dd37c23c6dfe08c87ba4243503fbf8412e..2a9834b40580e8c2d13fd9d7b072bbeab5ee74fe 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/remember/rememberLocalModule.kt
@@ -2171,10 +2193,10 @@ index e81be9dd37c23c6dfe08c87ba4243503fbf8412e..2a9834b40580e8c2d13fd9d7b072bbea
  }
  
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/remember/rememberOnlineModule.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/remember/rememberOnlineModule.kt
-index 513ed35d5baf0c6e4a4433137128880c28e61aff..8329241f8ce38a9094f702186bb23f90bec65a08 100644
+index 513ed35d5baf0c6e4a4433137128880c28e61aff..19636471663446696782f48fc8b2e21565c80d76 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/remember/rememberOnlineModule.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/remember/rememberOnlineModule.kt
-@@ -1,6 +1,7 @@
+@@ -1,18 +1,15 @@
  package com.dergoogler.mmrl.ui.remember
  
  import androidx.compose.runtime.Composable
@@ -2182,36 +2204,147 @@ index 513ed35d5baf0c6e4a4433137128880c28e61aff..8329241f8ce38a9094f702186bb23f90
  import androidx.compose.runtime.State
  import androidx.compose.runtime.derivedStateOf
  import androidx.compose.runtime.getValue
-@@ -22,6 +23,10 @@ fun rememberOnlineModules(
+-import androidx.compose.runtime.produceState
+ import androidx.compose.runtime.remember
+ import com.dergoogler.mmrl.database.entity.Repo
+-import com.dergoogler.mmrl.datastore.model.Option
+ import com.dergoogler.mmrl.datastore.providable.LocalUserPreferences
+-import com.dergoogler.mmrl.model.json.UpdateJson
+ import com.dergoogler.mmrl.model.online.OnlineModule
+ import com.dergoogler.mmrl.model.state.OnlineState
+-import com.dergoogler.mmrl.model.state.OnlineState.Companion.createState
+ import com.dergoogler.mmrl.platform.model.ModId
+ import com.dergoogler.mmrl.platform.model.ModId.Companion.toModId
+ 
+@@ -20,112 +17,14 @@ import com.dergoogler.mmrl.platform.model.ModId.Companion.toModId
+ fun rememberOnlineModules(
+     repo: Repo,
      query: String = "",
++    applyStatusFilter: Boolean = true,
  ): State<List<Pair<OnlineState, OnlineModule>>> {
-     val localRepository = rememberLocalRepository()
-+    val store = rememberModulesRepository().policyStore
-+    val policies by store.policies.collectAsStateWithLifecycle()
-+    val inventory by localRepository.getLocalAllAsFlow().collectAsStateWithLifecycle(initialValue = emptyList())
-+    val tags by localRepository.getUpdatableTagsAsFlow().collectAsStateWithLifecycle(initialValue = emptyList())
-     val prefs = LocalUserPreferences.current
-     val repositoryMenu =
-         remember(prefs) {
-@@ -33,7 +38,7 @@ fun rememberOnlineModules(
-         repo,
-         repositoryMenu,
-         query,
+-    val localRepository = rememberLocalRepository()
+-    val prefs = LocalUserPreferences.current
+-    val repositoryMenu =
+-        remember(prefs) {
+-            prefs.repositoryMenu
+-        }
+-
+-    return produceState(
+-        initialValue = emptyList(),
+-        repo,
+-        repositoryMenu,
+-        query,
 -        localRepository,
-+        localRepository, policies, inventory, tags,
-     ) {
-         val modules = localRepository.getOnlineAllByUrl(repo.url)
- 
-@@ -52,7 +57,8 @@ fun rememberOnlineModules(
- 
-                     it.copy(versions = versionsList).createState(
-                         local = local,
+-    ) {
+-        val modules = localRepository.getOnlineAllByUrl(repo.url)
+-
+-        val sorted =
+-            modules
+-                .map {
+-                    val local = localRepository.getLocalByIdOrNull(it.id)
+-                    val versionsList = it.versions.toMutableList()
+-
+-                    if (local != null) {
+-                        UpdateJson.loadToVersionItem(local.updateJson)?.let { es ->
+-                            // no need to define here a repo name since we only need to for the last updated
+-                            versionsList.add(0, es)
+-                        }
+-                    }
+-
+-                    it.copy(versions = versionsList).createState(
+-                        local = local,
 -                        hasUpdatableTag = localRepository.hasUpdatableTag(it.id),
-+                        hasUpdatableTag = store.policyError == null && localRepository.hasUpdatableTag(it.id),
-+                        policy = policies[com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)],
-                     ) to it.copy(versions = versionsList)
-                 }.sortedWith(
-                     if (repositoryMenu.descending) {
+-                    ) to it.copy(versions = versionsList)
+-                }.sortedWith(
+-                    if (repositoryMenu.descending) {
+-                        when (repositoryMenu.option) {
+-                            Option.Name -> compareByDescending { it.second.name.lowercase() }
+-                            Option.UpdatedTime -> compareBy { it.first.lastUpdated }
+-                            Option.Size -> compareByDescending { 0 }
+-                        }
+-                    } else {
+-                        when (repositoryMenu.option) {
+-                            Option.Name -> compareBy { it.second.name.lowercase() }
+-                            Option.UpdatedTime -> compareByDescending { it.first.lastUpdated }
+-                            Option.Size -> compareBy { 0 }
+-                        }
+-                    },
+-                ).let { list ->
+-                    var result = list
+-                    if (repositoryMenu.pinInstalled) {
+-                        result = result.sortedByDescending { it.first.installed }
+-                    }
+-                    if (repositoryMenu.pinUpdatable) {
+-                        result = result.sortedByDescending { it.first.updatable }
+-                    }
+-                    result
+-                }
+-
+-        val newKey =
+-            when {
+-                query.startsWith("id:", ignoreCase = true) -> query.removePrefix("id:")
+-                query.startsWith("name:", ignoreCase = true) -> query.removePrefix("name:")
+-                query.startsWith("author:", ignoreCase = true) -> query.removePrefix("author:")
+-                query.startsWith(
+-                    "category:",
+-                    ignoreCase = true,
+-                ) -> query.removePrefix("category:")
+-
+-                else -> query
+-            }.trim()
+-
+-        value =
+-            sorted.filter { (_, m) ->
+-                if (query.isNotBlank() || newKey.isNotBlank()) {
+-                    when {
+-                        query.startsWith("id:", ignoreCase = true) ->
+-                            m.id.equals(
+-                                newKey,
+-                                ignoreCase = true,
+-                            )
+-
+-                        query.startsWith("name:", ignoreCase = true) ->
+-                            m.name.equals(
+-                                newKey,
+-                                ignoreCase = true,
+-                            )
+-
+-                        query.startsWith("author:", ignoreCase = true) ->
+-                            m.author.equals(
+-                                newKey,
+-                                ignoreCase = true,
+-                            )
+-
+-                        query.startsWith("category:", ignoreCase = true) ->
+-                            m.categories?.any { it.equals(newKey, ignoreCase = true) } ?: false
+-
+-                        else ->
+-                            m.name.contains(query, ignoreCase = true) ||
+-                                m.author.contains(query, ignoreCase = true) ||
+-                                m.description?.contains(query, ignoreCase = true) == true
+-                    }
+-                } else {
+-                    true
+-                }
+-            }
++    val modulesRepository = rememberModulesRepository()
++    val rows by remember(modulesRepository, repo.url) { modulesRepository.repositoryRows(repo.url) }
++        .collectAsStateWithLifecycle(initialValue = emptyList())
++    val menu = LocalUserPreferences.current.repositoryMenu
++    return remember(rows, menu, query, applyStatusFilter) {
++        derivedStateOf { com.dergoogler.mmrl.model.online.RepositoryListing.select(rows, menu, query, applyStatusFilter) }
+     }
+ }
+ 
+@@ -134,7 +33,7 @@ fun rememberOnlineModule(
+     id: ModId,
+     repo: Repo,
+ ): State<Pair<OnlineState, OnlineModule>?> {
+-    val onlineModules by rememberOnlineModules(repo)
++    val onlineModules by rememberOnlineModules(repo, applyStatusFilter = false)
+     return remember(onlineModules, id) {
+         derivedStateOf {
+             onlineModules.find { it.second.id.toModId() == id }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt
 index 35945cbf887df87404ba91692c14cf170ac4e5b5..bc8195eb7d4c5a7e4a32e2424367fda5f2432814 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt
@@ -2667,24 +2800,23 @@ index 51251cc814ea34dda5a24d43f76b832d733fe122..3fa7a1be65eb5d9bcd3e304ac47ff03e
                  Spacer(modifier = Modifier.weight(1f))
                  trailingButton.invoke(this)
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
-index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d902da0de 100644
+index b7d998cae1dc72c5c985f65394048c5834d73951..36a658389c3b010ad86475096f3a61b42ee47d77 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
-@@ -1,6 +1,13 @@
+@@ -1,6 +1,12 @@
  package com.dergoogler.mmrl.ui.screens.modules
  
  import androidx.compose.foundation.layout.Arrangement
 +import androidx.compose.material3.DropdownMenu
 +import androidx.compose.material3.DropdownMenuItem
 +import androidx.compose.material3.IconButton
-+import androidx.compose.material3.AssistChip
 +import com.dergoogler.mmrl.model.unified.BrowserRow
 +import com.dergoogler.mmrl.model.unified.BrowserBadgeAction
 +import com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode
  import androidx.compose.foundation.layout.Box
  import androidx.compose.foundation.layout.PaddingValues
  import androidx.compose.foundation.layout.Spacer
-@@ -15,6 +22,8 @@ import androidx.compose.foundation.lazy.items
+@@ -15,6 +21,8 @@ import androidx.compose.foundation.lazy.items
  import androidx.compose.material3.FilledTonalButton
  import androidx.compose.material3.Icon
  import androidx.compose.material3.Switch
@@ -2693,7 +2825,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d
  import androidx.compose.material3.Text
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.CompositionLocalProvider
-@@ -87,7 +96,7 @@ fun ScaffoldScope.ModulesList(
+@@ -87,7 +95,7 @@ fun ScaffoldScope.ModulesList(
                  CompositionLocalProvider(
                      LocalModule provides module,
                  ) {
@@ -2702,7 +2834,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d
                          viewModel = viewModel,
                          onDownload = onDownload,
                          isProviderAlive = isProviderAlive,
-@@ -110,25 +119,25 @@ fun ScaffoldScope.ModulesList(
+@@ -110,25 +118,25 @@ fun ScaffoldScope.ModulesList(
  }
  
  @Composable
@@ -2738,7 +2870,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d
  
      val isModuleSwitchChecked = remember(module.state) {
          module.state == State.ENABLE
-@@ -146,15 +155,24 @@ private fun ModuleItem(
+@@ -146,15 +154,24 @@ private fun ModuleItem(
      }
  
      val isActionEnabled = remember(isProviderAlive, module.state) {
@@ -2767,7 +2899,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d
  
      VersionItemBottomSheetIfNeeded(
          open = open,
-@@ -169,6 +187,7 @@ private fun ModuleItem(
+@@ -169,6 +186,7 @@ private fun ModuleItem(
          isProviderAlive = isProviderAlive,
          isBlacklisted = isBlacklisted,
          progress = progress,
@@ -2775,7 +2907,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d
          indeterminate = ops.isOpsRunning,
          alpha =
              when (module.state) {
-@@ -184,20 +203,56 @@ private fun ModuleItem(
+@@ -184,20 +202,56 @@ private fun ModuleItem(
              Switch(
                  checked = isModuleSwitchChecked,
                  onCheckedChange = ops.toggle,
@@ -2807,7 +2939,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d
 +                    }
 +                }
 +            } else if ((policy != null && policy.mode != ModuleVersionPolicyMode.FOLLOW_LATEST) || legacyIgnored) {
-+                AssistChip(onClick = { editingPolicy = true }, label = { Text(policy?.statusLabel() ?: "Updates muted") })
++                ModuleStatusIcon(R.drawable.shield_lock, policy?.statusLabel() ?: "Updates muted", com.dergoogler.mmrl.model.unified.BrowserBadgeTone.WARNING) { editingPolicy = true }
 +            }
 +        },
 +        overflowContent = {
@@ -2838,7 +2970,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d
                      onClick =
                          remember {
                              {
-@@ -211,7 +266,7 @@ private fun ModuleItem(
+@@ -211,7 +265,7 @@ private fun ModuleItem(
              }
          },
          trailingButton = {
@@ -2847,7 +2979,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d
                  val hasUpdate = remember(itm, module.versionCode) {
                      itm.versionCode > module.versionCode
                  }
-@@ -238,7 +293,7 @@ private fun ModuleItem(
+@@ -238,7 +292,7 @@ private fun ModuleItem(
  
              RemoveOrRestore(
                  module = module,
@@ -2856,7 +2988,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d
                  onClick = ops.change,
              )
          },
-@@ -354,7 +409,7 @@ private fun ActionButton(
+@@ -354,7 +408,7 @@ private fun ActionButton(
          Icon(
              modifier = iconSize,
              painter = painterResource(id = R.drawable.player_play),
@@ -3198,6 +3330,344 @@ index 7a1f98241d69134ebce81a9accddc6528e78b3d3..30ef7f71d1dbc3933b3527708b866611
              }
          }
      }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/ModuleItemCompact.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/ModuleItemCompact.kt
+index 580a9da79fca8e80bc45d939d5f68cc3adf9355f..df445a6bd1615a7dce45b5cc98700ee4867e9cd3 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/ModuleItemCompact.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/ModuleItemCompact.kt
+@@ -3,6 +3,8 @@ package com.dergoogler.mmrl.ui.screens.repository
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.FlowRow
++import androidx.compose.foundation.layout.ExperimentalLayoutApi
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+@@ -24,6 +26,8 @@ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import coil.compose.AsyncImage
+ import com.dergoogler.mmrl.R
++import com.dergoogler.mmrl.model.online.RepositoryListing
++import com.dergoogler.mmrl.model.online.RepositoryLabel
+ import com.dergoogler.mmrl.ext.nullable
+ import com.dergoogler.mmrl.ui.component.LabelItem
+ import com.dergoogler.mmrl.ui.component.LabelItemDefaults
+@@ -34,6 +38,7 @@ import com.dergoogler.mmrl.ui.providable.LocalOnlineModuleState
+ import com.dergoogler.mmrl.ui.providable.LocalUserPreferences
+ import com.dergoogler.mmrl.utils.toFormattedDateSafely
+ 
++@OptIn(ExperimentalLayoutApi::class)
+ @Composable
+ fun ModuleItemCompact(
+     modifier: Modifier = Modifier,
+@@ -53,8 +58,8 @@ fun ModuleItemCompact(
+ 
+     val userPreferences = LocalUserPreferences.current
+     val menu = userPreferences.repositoryMenu
+-    val hasLabel =
+-        showLabels && ((state.hasLicense && menu.showLicense) || state.installed || (module.track.hasAntifeatures && menu.showAntiFeatures))
++    val labels = RepositoryListing.visibleLabels(module, state, menu)
++    val hasLabel = showLabels && labels.isNotEmpty()
+     val isVerified = module.isVerified && menu.showVerified
+ 
+     Row(
+@@ -127,23 +132,23 @@ fun ModuleItemCompact(
+                         stringResource(
+                             id = R.string.module_update_at,
+                             state.lastUpdated.toFormattedDateSafely,
+-                        ),
++                        ) + if (menu.showStars && module.stars != null) " · ★ ${module.stars}" else "",
+                     style = MaterialTheme.typography.bodySmall,
+                     color = MaterialTheme.colorScheme.outline,
+                 )
+             }
+ 
+             if (hasLabel) {
+-                Row(
++                FlowRow(
+                     modifier = Modifier.padding(top = 4.dp),
+-                    verticalAlignment = Alignment.CenterVertically,
+-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
++                    horizontalArrangement = Arrangement.spacedBy(4.dp),
++                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                 ) {
+-                    if (menu.showLicense && module.hasLicense) {
++                    if (RepositoryLabel.LICENSE in labels) {
+                         module.license?.let { LabelItem(text = it) }
+                     }
+ 
+-                    if (menu.showAntiFeatures) {
++                    if (RepositoryLabel.ANTIFEATURES in labels) {
+                         module.track.antifeatures?.let {
+                             if (it.isNotEmpty()) {
+                                 LabelItem(
+@@ -158,8 +163,11 @@ fun ModuleItemCompact(
+                         }
+                     }
+ 
++                    if (RepositoryLabel.CATEGORY in labels) {
++                        module.categories?.firstOrNull()?.let { LabelItem(text = it) }
++                    }
+                     when {
+-                        state.updatable ->
++                        RepositoryLabel.UPDATABLE in labels ->
+                             LabelItem(
+                                 text = stringResource(id = R.string.module_new),
+                                 style =
+@@ -169,7 +177,7 @@ fun ModuleItemCompact(
+                                     ),
+                             )
+ 
+-                        state.installed ->
++                        RepositoryLabel.INSTALLED in labels ->
+                             LabelItem(text = stringResource(id = R.string.module_installed))
+                     }
+                 }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/ModuleItemDetailed.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/ModuleItemDetailed.kt
+index 1baa8f62d568e15b19e616dacc020c50061378c7..ecf7a3dca56ba08bcb56cc32b8fd92aaac96fd0d 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/ModuleItemDetailed.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/ModuleItemDetailed.kt
+@@ -3,7 +3,15 @@ package com.dergoogler.mmrl.ui.screens.repository
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.FlowRow
++import androidx.compose.foundation.layout.ExperimentalLayoutApi
+ import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.ui.draw.clip
++import coil.compose.AsyncImage
++import com.dergoogler.mmrl.ui.component.Logo
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.material3.Icon
+@@ -23,7 +31,8 @@ import androidx.compose.ui.text.style.TextDecoration
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import com.dergoogler.mmrl.R
+-import com.dergoogler.mmrl.ext.addIfNotThere
++import com.dergoogler.mmrl.model.online.RepositoryListing
++import com.dergoogler.mmrl.model.online.RepositoryLabel
+ import com.dergoogler.mmrl.ext.fadingEdge
+ import com.dergoogler.mmrl.ext.isNotNullOrEmpty
+ import com.dergoogler.mmrl.ext.nullable
+@@ -38,14 +47,7 @@ import com.dergoogler.mmrl.ui.providable.LocalOnlineModuleState
+ import com.dergoogler.mmrl.ui.providable.LocalUserPreferences
+ import com.dergoogler.mmrl.utils.toFormattedDateSafely
+ 
+-enum class LabelType {
+-    LICENSE,
+-    INSTALLED,
+-    ANTIFEATURES,
+-    CATEGORY,
+-    UPDATABLE,
+-}
+-
++@OptIn(ExperimentalLayoutApi::class)
+ @Composable
+ fun ModuleItemDetailed(
+     alpha: Float = 1f,
+@@ -60,17 +62,7 @@ fun ModuleItemDetailed(
+     val menu = userPreferences.repositoryMenu
+     val isVerified = module.isVerified && menu.showVerified
+ 
+-    val showLicenseLabel = state.hasLicense && menu.showLicense
+-    val showInstalledLabel = state.installed
+-    val showAntifeaturesLabel = module.track.hasAntifeatures && menu.showAntiFeatures
+-    val showCategoryLabel = module.categories.isNotNullOrEmpty() && menu.showCategory
+-
+-    val labelsToShow = remember { mutableListOf<LabelType>() }
+-    if (showLicenseLabel) labelsToShow.addIfNotThere(LabelType.LICENSE)
+-    if (showInstalledLabel) labelsToShow.addIfNotThere(LabelType.INSTALLED)
+-    if (showAntifeaturesLabel) labelsToShow.addIfNotThere(LabelType.ANTIFEATURES)
+-    if (showCategoryLabel) labelsToShow.addIfNotThere(LabelType.CATEGORY)
+-    if (state.updatable) labelsToShow.addIfNotThere(LabelType.UPDATABLE)
++    val labelsToShow = RepositoryListing.visibleLabels(module, state, menu)
+ 
+     val hasLabel = labelsToShow.isNotEmpty()
+ 
+@@ -106,6 +98,16 @@ fun ModuleItemDetailed(
+                 modifier = Modifier.padding(all = 16.dp),
+                 verticalAlignment = Alignment.CenterVertically,
+             ) {
++                if (menu.showIcon) {
++                    if (module.icon != null) {
++                        AsyncImage(model = module.icon, modifier = Modifier.size(40.dp).clip(CircleShape), contentDescription = null)
++                    } else {
++                        Logo(icon = R.drawable.box, modifier = Modifier.size(40.dp),
++                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
++                            containerColor = MaterialTheme.colorScheme.secondaryContainer)
++                    }
++                    Spacer(Modifier.width(10.dp))
++                }
+                 Column(
+                     modifier =
+                         Modifier
+@@ -182,17 +184,14 @@ fun ModuleItemDetailed(
+             Spacer(modifier = Modifier.weight(1f))
+ 
+             if (hasLabel) {
+-                Row(
+-                    modifier =
+-                        Modifier
+-                            .padding(end = 16.dp, bottom = 16.dp, start = 16.dp)
+-                            .fillMaxWidth(),
+-                    verticalAlignment = Alignment.CenterVertically,
++                FlowRow(
++                    modifier = Modifier.padding(end = 16.dp, bottom = 16.dp, start = 16.dp).fillMaxWidth(),
+                     horizontalArrangement = Arrangement.spacedBy(4.dp),
++                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                 ) {
+                     labelsToShow.forEach { labelType ->
+                         when (labelType) {
+-                            LabelType.CATEGORY ->
++                            RepositoryLabel.CATEGORY ->
+                                 module.categories
+                                     ?.firstOrNull()
+                                     .nullable { category ->
+@@ -207,7 +206,7 @@ fun ModuleItemDetailed(
+                                         )
+                                     }
+ 
+-                            LabelType.LICENSE ->
++                            RepositoryLabel.LICENSE ->
+                                 module.license.nullable { license ->
+                                     LabelItem(
+                                         icon = R.drawable.tag,
+@@ -215,7 +214,7 @@ fun ModuleItemDetailed(
+                                     )
+                                 }
+ 
+-                            LabelType.ANTIFEATURES ->
++                            RepositoryLabel.ANTIFEATURES ->
+                                 LabelItem(
+                                     icon = R.drawable.alert_triangle,
+                                     text = stringResource(id = R.string.view_module_antifeatures),
+@@ -226,12 +225,12 @@ fun ModuleItemDetailed(
+                                         ),
+                                 )
+ 
+-                            LabelType.INSTALLED ->
++                            RepositoryLabel.INSTALLED ->
+                                 LabelItem(
+                                     text = stringResource(id = R.string.module_installed),
+                                 )
+ 
+-                            LabelType.UPDATABLE ->
++                            RepositoryLabel.UPDATABLE ->
+                                 LabelItem(
+                                     text = stringResource(id = R.string.module_new),
+                                     style =
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/RepositoryMenu.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/RepositoryMenu.kt
+index 853d31547be462d4920cb25149e67cd070751606..0d0b6286c8fed919db72f8a351a011357c76c3aa 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/RepositoryMenu.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/RepositoryMenu.kt
+@@ -1,6 +1,8 @@
+ package com.dergoogler.mmrl.ui.screens.repository
+ 
+ import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.FlowRow
+ import androidx.compose.foundation.layout.fillMaxWidth
+@@ -24,6 +26,7 @@ import com.dergoogler.mmrl.R
+ import com.dergoogler.mmrl.datastore.model.Option
+ import com.dergoogler.mmrl.datastore.model.RepoListMode
+ import com.dergoogler.mmrl.datastore.model.RepositoryMenu
++import com.dergoogler.mmrl.datastore.model.RepositoryStatusFilter
+ import com.dergoogler.mmrl.ui.component.BottomSheet
+ import com.dergoogler.mmrl.ui.component.MenuChip
+ import com.dergoogler.mmrl.ui.component.Segment
+@@ -41,7 +44,7 @@ fun RepositoryMenu(setMenu: (RepositoryMenu) -> Unit) {
+     ) {
+         Icon(
+             painter = painterResource(id = R.drawable.filter_outlined),
+-            contentDescription = null,
++            contentDescription = "Repository filters",
+         )
+ 
+         if (open) {
+@@ -80,7 +83,7 @@ private fun MenuBottomSheet(
+     )
+ 
+     Column(
+-        modifier = Modifier.padding(all = 18.dp),
++        modifier = Modifier.verticalScroll(rememberScrollState()).padding(all = 18.dp),
+         verticalArrangement = Arrangement.spacedBy(8.dp),
+     ) {
+         Text(
+@@ -132,6 +135,20 @@ private fun MenuBottomSheet(
+             }
+         }
+ 
++        Text("Show modules", style = MaterialTheme.typography.titleSmall)
++        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
++            RepositoryStatusFilter.entries.forEach { filter ->
++                MenuChip(selected = menu.statusFilter == filter,
++                    onClick = { setMenu(menu.copy(statusFilter = filter)) },
++                    label = { Text(when (filter) {
++                        RepositoryStatusFilter.ALL -> "All"
++                        RepositoryStatusFilter.INSTALLED -> "Installed"
++                        RepositoryStatusFilter.NOT_INSTALLED -> "Not installed"
++                        RepositoryStatusFilter.UPDATES -> "Updates"
++                    }) })
++            }
++        }
++
+         FlowRow(
+             modifier =
+                 Modifier
+@@ -165,6 +182,7 @@ private fun MenuBottomSheet(
+             )
+ 
+             MenuChip(
++                enabled = menu.repoListMode == RepoListMode.Detailed,
+                 selected = menu.showCover,
+                 onClick = { setMenu(menu.copy(showCover = !menu.showCover)) },
+                 label = { Text(text = stringResource(id = R.string.menu_show_cover)) },
+@@ -190,7 +208,7 @@ private fun MenuBottomSheet(
+ 
+             MenuChip(
+                 selected = menu.showCategory,
+-                onClick = { setMenu(menu.copy(showIcon = !menu.showCategory)) },
++                onClick = { setMenu(menu.copy(showCategory = !menu.showCategory)) },
+                 label = { Text(text = stringResource(id = R.string.menu_show_category)) },
+             )
+ 
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/modules/TypedModulesScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/modules/TypedModulesScreen.kt
+index 03b9d09724f540690ecc2017b50a8d1dcc2364e0..87d91c9c761d932a7056d185673c932cff80a579 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/modules/TypedModulesScreen.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/modules/TypedModulesScreen.kt
+@@ -59,7 +59,7 @@ fun TypedModulesScreen(
+     // Use rememberSaveable to persist scroll position across navigation
+     val listState = rememberSaveableLazyListState(key = "typed_modules_${repo.url}_${type}_${query}")
+ 
+-    val filterQuery = remember { query }
++    val filterQuery = query
+ 
+     val filteredModules =
+         remember(modules, filterQuery, type, searchQuery) {
+@@ -79,16 +79,7 @@ fun TypedModulesScreen(
+                         ModulesFilter.NAME -> m.name.equals(filterQuery, ignoreCase = true)
+                     }
+ 
+-                val searchMatches =
+-                    if (searchQuery.isBlank()) {
+-                        true
+-                    } else {
+-                        m.name.contains(searchQuery, ignoreCase = true) ||
+-                            m.author.contains(searchQuery, ignoreCase = true) ||
+-                            (m.categories?.any { it.contains(searchQuery, ignoreCase = true) } ?: false)
+-                    }
+-
+-                typeMatches && searchMatches
++                typeMatches
+             }
+         }
+ 
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/DownloadPathItem.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/DownloadPathItem.kt
 index 4ad5501b105c9b6c43b48f29e6e19bcfa132ea50..440c972c2fee3b8f670b291d15da2cf7ff276b99 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/DownloadPathItem.kt
@@ -5013,38 +5483,149 @@ index 44d6dee050634b1de1abb34015cd24f8d983788d..2160371db479d58dc5f7ae63310fa985
              }
      }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoryViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoryViewModel.kt
-index c8371ba8a6be4ff90a8761612da92ed812b77cd4..420f154d65f96a41bffcbe6bc8afdc811be9e4f3 100644
+index c8371ba8a6be4ff90a8761612da92ed812b77cd4..c70f12cdcb9784823ef471c8885d45acaae73696 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoryViewModel.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/RepositoryViewModel.kt
-@@ -76,11 +76,16 @@ class RepositoryViewModel
-             combine(
-                 onlineModules,
-                 repositoryMenu,
+@@ -10,12 +10,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
+ import androidx.lifecycle.viewModelScope
+ import com.dergoogler.mmrl.database.entity.Repo
+ import com.dergoogler.mmrl.datastore.UserPreferencesRepository
+-import com.dergoogler.mmrl.datastore.model.Option
+ import com.dergoogler.mmrl.datastore.model.RepositoryMenu
+-import com.dergoogler.mmrl.model.json.UpdateJson
+ import com.dergoogler.mmrl.model.online.OnlineModule
+ import com.dergoogler.mmrl.model.state.OnlineState
+-import com.dergoogler.mmrl.model.state.OnlineState.Companion.createState
+ import com.dergoogler.mmrl.repository.LocalRepository
+ import com.dergoogler.mmrl.repository.ModulesRepository
+ import dagger.assisted.Assisted
+@@ -66,120 +63,20 @@ class RepositoryViewModel
+         }
+ 
+         private fun dataObserver() {
+-            val onlineModules =
+-                if (repo.url.isNotBlank()) {
+-                    localRepository.getOnlineAllByUrlAsFlow(repo.url)
+-                } else {
+-                    localRepository.getOnlineAllAsFlow()
+-                }
+-
+-            combine(
+-                onlineModules,
+-                repositoryMenu,
 -            ) { list, menu ->
-+                policyStore.policies,
-+                localRepository.getLocalAllAsFlow(),
-+                localRepository.getUpdatableTagsAsFlow(),
-+            ) { list, menu, policies, inventory, tags ->
-+                val locals = inventory.groupBy { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id.id) }
-+                val ignored = tags.filterNot { it.updatable }.map { com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) }.toSet()
-                 cacheFlow.value =
-                     list
-                         .map {
+-                cacheFlow.value =
+-                    list
+-                        .map {
 -                            val local = localRepository.getLocalByIdOrNull(it.id)
-+                            val local = locals[com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)]?.singleOrNull()
-                             val versionsList = it.versions.toMutableList()
- 
-                             if (local != null) {
-@@ -92,7 +97,8 @@ class RepositoryViewModel
- 
-                             it.copy(versions = versionsList).createState(
-                                 local = local,
+-                            val versionsList = it.versions.toMutableList()
+-
+-                            if (local != null) {
+-                                UpdateJson.loadToVersionItem(local.updateJson)?.let { es ->
+-                                    // no need to define here a repo name since we only need to for the last updated
+-                                    versionsList.add(0, es)
+-                                }
+-                            }
+-
+-                            it.copy(versions = versionsList).createState(
+-                                local = local,
 -                                hasUpdatableTag = localRepository.hasUpdatableTag(it.id),
-+                                hasUpdatableTag = policyStore.policyError == null && com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id) !in ignored,
-+                                policy = policies[com.dergoogler.mmrl.model.ModuleIdentity.canonical(it.id)],
-                             ) to it.copy(versions = versionsList)
-                         }.sortedWith(
-                             comparator(menu.option, menu.descending),
+-                            ) to it.copy(versions = versionsList)
+-                        }.sortedWith(
+-                            comparator(menu.option, menu.descending),
+-                        ).let { v ->
+-                            val a =
+-                                if (menu.pinInstalled) {
+-                                    v.sortedByDescending { it.first.installed }
+-                                } else {
+-                                    v
+-                                }
+-
+-                            if (menu.pinUpdatable) {
+-                                a.sortedByDescending { it.first.updatable }
+-                            } else {
+-                                a
+-                            }
+-                        }
+-
++            combine(modulesRepository.repositoryRows(repo.url), repositoryMenu) { rows, menu ->
++                cacheFlow.value = com.dergoogler.mmrl.model.online.RepositoryListing.select(rows, menu, "", applyStatusFilter = false)
+                 isLoading = false
+             }.launchIn(viewModelScope)
+         }
+ 
+         private fun keyObserver() {
+-            combine(
+-                keyFlow,
+-                cacheFlow,
+-            ) { key, source ->
+-                val newKey =
+-                    when {
+-                        key.startsWith("id:", ignoreCase = true) -> key.removePrefix("id:")
+-                        key.startsWith("name:", ignoreCase = true) -> key.removePrefix("name:")
+-                        key.startsWith("author:", ignoreCase = true) -> key.removePrefix("author:")
+-                        key.startsWith("category:", ignoreCase = true) -> key.removePrefix("category:")
+-                        else -> key
+-                    }.trim()
+-
+-                onlineFlow.value =
+-                    source.filter { (_, m) ->
+-                        if (key.isNotBlank() || newKey.isNotBlank()) {
+-                            when {
+-                                key.startsWith("id:", ignoreCase = true) ->
+-                                    m.id.equals(newKey, ignoreCase = true)
+-
+-                                key.startsWith("name:", ignoreCase = true) ->
+-                                    m.name.equals(newKey, ignoreCase = true)
+-
+-                                key.startsWith("author:", ignoreCase = true) ->
+-                                    m.author.equals(newKey, ignoreCase = true)
+-
+-                                key.startsWith("category:", ignoreCase = true) ->
+-                                    m.categories?.any {
+-                                        it.equals(
+-                                            newKey,
+-                                            ignoreCase = true,
+-                                        )
+-                                    } ?: false
+-
+-                                else ->
+-                                    m.name.contains(key, ignoreCase = true) ||
+-                                        m.author.contains(key, ignoreCase = true) ||
+-                                        m.description?.contains(key, ignoreCase = true) == true
+-                            }
+-                        } else {
+-                            true
+-                        }
+-                    }
++            combine(keyFlow, cacheFlow) { key, source ->
++                onlineFlow.value = source.filter { (_, module) ->
++                    com.dergoogler.mmrl.model.online.RepositoryListing.matches(module, key)
++                }
+             }.launchIn(viewModelScope)
+         }
+ 
+-        private fun comparator(
+-            option: Option,
+-            descending: Boolean,
+-        ): Comparator<Pair<OnlineState, OnlineModule>> =
+-            if (descending) {
+-                when (option) {
+-                    Option.Name -> compareByDescending { it.second.name.lowercase() }
+-                    Option.UpdatedTime -> compareBy { it.first.lastUpdated }
+-                    Option.Size -> compareByDescending { 0 }
+-                }
+-            } else {
+-                when (option) {
+-                    Option.Name -> compareBy { it.second.name.lowercase() }
+-                    Option.UpdatedTime -> compareByDescending { it.first.lastUpdated }
+-                    Option.Size -> compareBy { 0 }
+-                }
+-            }
+-
+         fun search(key: String) {
+             keyFlow.value = key
+         }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SearchViewModel.kt b/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SearchViewModel.kt
 index a01329138b81b7a7a9e9560e2f42bb532df56391..69645e0890289d9aa0b8fd711c29c1dd3bb0edc8 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/SearchViewModel.kt
@@ -5229,6 +5810,26 @@ index 5a5d5510ce657fe192374e068b14a1fb0382536a..69362f26d1343c2ddb06f41b278fb356
              }
  
          launcher.launch(permissions.toTypedArray())
+diff --git a/datastore/src/main/kotlin/com/dergoogler/mmrl/datastore/model/RepositoryMenu.kt b/datastore/src/main/kotlin/com/dergoogler/mmrl/datastore/model/RepositoryMenu.kt
+index d958d23cd81d251961e1b447b851cb7c8c5a7857..02d28bf849703e2aa2dd5f11b29630e31c02634a 100644
+--- a/datastore/src/main/kotlin/com/dergoogler/mmrl/datastore/model/RepositoryMenu.kt
++++ b/datastore/src/main/kotlin/com/dergoogler/mmrl/datastore/model/RepositoryMenu.kt
+@@ -4,6 +4,9 @@ import kotlinx.serialization.ExperimentalSerializationApi
+ import kotlinx.serialization.Serializable
+ import kotlinx.serialization.protobuf.ProtoNumber
+ 
++@Serializable
++enum class RepositoryStatusFilter { ALL, INSTALLED, NOT_INSTALLED, UPDATES }
++
+ @Serializable
+ data class RepositoryMenu
+     @OptIn(ExperimentalSerializationApi::class)
+@@ -21,4 +24,5 @@ data class RepositoryMenu
+         @ProtoNumber(11) val repoListMode: RepoListMode = RepoListMode.Detailed,
+         @ProtoNumber(12) val showCategory: Boolean = true,
+         @ProtoNumber(13) val showStars: Boolean = true,
++        @ProtoNumber(14) val statusFilter: RepositoryStatusFilter = RepositoryStatusFilter.ALL,
+     )
 diff --git a/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/BaseModuleManager.kt b/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/BaseModuleManager.kt
 index 79c633abe0863f511f9d471b5960bf181f391943..2aeb6e28866df146c885a1d75eb2f760a9af8dc6 100644
 --- a/platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/BaseModuleManager.kt
