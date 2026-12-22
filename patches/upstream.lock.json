@@ -1,5 +1,5 @@
 {
-  "patch_only_tree": "534037f9460afa438f15d13a7b8b9683cd02af76",
+  "patch_only_tree": "53d731124a02554820c430f7606bbfea01dac48a",
   "patches": [
     {
       "bytes": 11893,
@@ -35,7 +35,7 @@
       "sha256": "8d95d45a93d9a695cba0f0db1a8a2ac93f2ca3bfbd239e38d01b27bd9afb41e4"
     },
     {
-      "bytes": 252118,
+      "bytes": 280593,
       "file": "patches/03-source-integration.patch",
       "id": "03-source-integration",
       "paths": [
@@ -65,6 +65,7 @@
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/action/ActionScreen.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/install/InstallActivity.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/activity/terminal/install/InstallScreen.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/ui/providable/LocalUserPreferences.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/remember/rememberLocalModule.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/remember/rememberOnlineModule.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/home/HomeScreen.kt",
@@ -77,6 +78,10 @@
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/items/BulkBottomSheet.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/ModuleItemCompact.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/ModuleItemDetailed.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/RepositoryMenu.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repository/modules/TypedModulesScreen.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/DownloadPathItem.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/ThemePaletteItem.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/screens/AppThemeScreen.kt",
@@ -98,20 +103,21 @@
         "app/src/main/kotlin/com/dergoogler/mmrl/viewmodel/TerminalViewModel.kt",
         "app/src/main/kotlin/dev/dergoogler/mmrl/compat/worker/MMRLLifecycleService.kt",
         "compat/src/main/kotlin/com/dergoogler/mmrl/compat/PermissionCompat.kt",
+        "datastore/src/main/kotlin/com/dergoogler/mmrl/datastore/model/RepositoryMenu.kt",
         "platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/BaseModuleManager.kt",
         "platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/MagiskModuleManager.kt",
         "ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt",
         "ui/src/main/kotlin/com/dergoogler/mmrl/ui/theme/Colors.kt"
       ],
-      "post_tree": "534037f9460afa438f15d13a7b8b9683cd02af76",
+      "post_tree": "53d731124a02554820c430f7606bbfea01dac48a",
       "pre_tree": "9472e36806fd91607d6920927caac70737829fc0",
       "requires": [
         "02-hosted-controls"
       ],
-      "sha256": "dd0de034bfd695c27edc4b8c8d07646842f794247cd7596d7b967df968837b87"
+      "sha256": "caac983132e1998dbcee3676fd01671834b9d77cf2d4a6744c770d490987827c"
     }
   ],
-  "projection_tree": "02b008ad2c6a4f77cc8df5a6a2f6cc560024c533",
+  "projection_tree": "9e526fdf079b16f2a6a294297fbe686a9ddfa551",
   "retained": [
     {
       "mode": "100644",
@@ -181,15 +187,21 @@
     },
     {
       "mode": "100644",
-      "oid": "76a0c7055dfc556f2d1177b1699fc40f0e649875",
-      "path": "app/src/main/kotlin/com/dergoogler/mmrl/model/unified/BrowserPresentation.kt",
-      "sha256": "a8aebadc25991f14427b581bbd46fdfd87d0023e5b4983455013fe05b585e441"
+      "oid": "6d560d5bd77748fd0937cdafb5dfa7bb4e2b4d29",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/model/online/RepositoryListing.kt",
+      "sha256": "6c9fa26b056faa5cc48234b03e9d8a6120fc499ed84451d30079c01c95b35de5"
     },
     {
       "mode": "100644",
-      "oid": "783e420732214fa4a05f18923f88f6451cea5019",
+      "oid": "b834a298d7aa58d0a2cb4eb92ef061d06d17a708",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/model/unified/BrowserPresentation.kt",
+      "sha256": "3015af61bf15eb3f96144587f839a4df0d5dabb89f22d0fbe6976418f2f48e58"
+    },
+    {
+      "mode": "100644",
+      "oid": "d18ad1554ba214f73fb32336e8789100718a0f67",
       "path": "app/src/main/kotlin/com/dergoogler/mmrl/model/unified/UnifiedBrowser.kt",
-      "sha256": "befb34b8c436c1e95b459461915143caa0dfa90b9c525c2d45a52a96ef28d34e"
+      "sha256": "b3e1d1d93ca5abd27f9d8fc526bd74f08eb7ba648d2cdbff5e4b4e5a5b5cf300"
     },
     {
       "mode": "100644",
@@ -301,9 +313,9 @@
     },
     {
       "mode": "100644",
-      "oid": "48ab6a98871241b127322f7063c550332332086c",
+      "oid": "cfd1930f3764272d87813ae99fe83a6130d80416",
       "path": "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/UnifiedBrowserPanel.kt",
-      "sha256": "fd50d3bbab5465094cd38f222239d5a25682dee358b7ed739d3301f0adcec971"
+      "sha256": "a7a418186078fdd7e4ae7e9541ac75da8b462e5b347ddbf435ae5d10d62346a5"
     },
     {
       "mode": "100644",
@@ -349,9 +361,15 @@
     },
     {
       "mode": "100644",
-      "oid": "d57c7c8b9cd4bc8ff51d772d4e27936846853f9a",
+      "oid": "65e791a9f23694e259c50027c68e9438fe4ba64d",
+      "path": "app/src/test/kotlin/com/dergoogler/mmrl/model/online/RepositoryListingTest.kt",
+      "sha256": "16652041462c52e0ca9aac3bb087a2b50380323f04cd058cc88325c4efc07dee"
+    },
+    {
+      "mode": "100644",
+      "oid": "cb78eaadfe194aa27688ada399368857bdd2810d",
       "path": "app/src/test/kotlin/com/dergoogler/mmrl/model/unified/UnifiedBrowserTest.kt",
-      "sha256": "f0e157e10bad422eba82c6759253621edf0f301d75ef08107216e0432a5f0ea0"
+      "sha256": "424cfd687860f36b73c9425937cdf4903ff02f4a1849e5954374f4f77c427cad"
     },
     {
       "mode": "100644",
@@ -439,15 +457,21 @@
     },
     {
       "mode": "100644",
+      "oid": "9507208519ccd01eaeff9c67f5c676800346eb3a",
+      "path": "docs/reconstruction/B06-HF01-audit.md",
+      "sha256": "8d3b6eb65135e7bc6ea0ae77cdbbdd4426be68be38644cca8dd12f457d2c2618"
+    },
+    {
+      "mode": "100644",
       "oid": "9fc15fee7f8c31d704391f38bcd2540b0cdea6ab",
       "path": "docs/reconstruction/B06-audit.md",
       "sha256": "96b3d7f3bfd2c9d3f9f4829ce144411b1eb50313ae7ff6ca85c6e468628a5464"
     },
     {
       "mode": "100644",
-      "oid": "9482105e6766519f8bedfc70d6f5b774404b5404",
+      "oid": "d3b325e361ca6b52776c6e5dfdf8698fb3c0cc49",
       "path": "docs/reconstruction/ROADMAP.md",
-      "sha256": "e65a3e83f8e6818fe7972c53f7498894bd068ea4041dcca3dd79eb4cd1e1d698"
+      "sha256": "d0659b5d3b66b1f4cd39990ed9fd133479022ade5ac37a8c2e0cc3598e6220d1"
     },
     {
       "mode": "100644",

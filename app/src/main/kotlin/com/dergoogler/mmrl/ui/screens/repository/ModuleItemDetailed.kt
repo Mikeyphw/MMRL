@@ -3,7 +3,15 @@ package com.dergoogler.mmrl.ui.screens.repository
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import coil.compose.AsyncImage
+import com.dergoogler.mmrl.ui.component.Logo
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
@@ -23,7 +31,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dergoogler.mmrl.R
-import com.dergoogler.mmrl.ext.addIfNotThere
+import com.dergoogler.mmrl.model.online.RepositoryListing
+import com.dergoogler.mmrl.model.online.RepositoryLabel
 import com.dergoogler.mmrl.ext.fadingEdge
 import com.dergoogler.mmrl.ext.isNotNullOrEmpty
 import com.dergoogler.mmrl.ext.nullable
@@ -38,14 +47,7 @@ import com.dergoogler.mmrl.ui.providable.LocalOnlineModuleState
 import com.dergoogler.mmrl.ui.providable.LocalUserPreferences
 import com.dergoogler.mmrl.utils.toFormattedDateSafely
 
-enum class LabelType {
-    LICENSE,
-    INSTALLED,
-    ANTIFEATURES,
-    CATEGORY,
-    UPDATABLE,
-}
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModuleItemDetailed(
     alpha: Float = 1f,
@@ -60,17 +62,7 @@ fun ModuleItemDetailed(
     val menu = userPreferences.repositoryMenu
     val isVerified = module.isVerified && menu.showVerified
 
-    val showLicenseLabel = state.hasLicense && menu.showLicense
-    val showInstalledLabel = state.installed
-    val showAntifeaturesLabel = module.track.hasAntifeatures && menu.showAntiFeatures
-    val showCategoryLabel = module.categories.isNotNullOrEmpty() && menu.showCategory
-
-    val labelsToShow = remember { mutableListOf<LabelType>() }
-    if (showLicenseLabel) labelsToShow.addIfNotThere(LabelType.LICENSE)
-    if (showInstalledLabel) labelsToShow.addIfNotThere(LabelType.INSTALLED)
-    if (showAntifeaturesLabel) labelsToShow.addIfNotThere(LabelType.ANTIFEATURES)
-    if (showCategoryLabel) labelsToShow.addIfNotThere(LabelType.CATEGORY)
-    if (state.updatable) labelsToShow.addIfNotThere(LabelType.UPDATABLE)
+    val labelsToShow = RepositoryListing.visibleLabels(module, state, menu)
 
     val hasLabel = labelsToShow.isNotEmpty()
 
@@ -106,6 +98,16 @@ fun ModuleItemDetailed(
                 modifier = Modifier.padding(all = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (menu.showIcon) {
+                    if (module.icon != null) {
+                        AsyncImage(model = module.icon, modifier = Modifier.size(40.dp).clip(CircleShape), contentDescription = null)
+                    } else {
+                        Logo(icon = R.drawable.box, modifier = Modifier.size(40.dp),
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                }
                 Column(
                     modifier =
                         Modifier
@@ -182,17 +184,14 @@ fun ModuleItemDetailed(
             Spacer(modifier = Modifier.weight(1f))
 
             if (hasLabel) {
-                Row(
-                    modifier =
-                        Modifier
-                            .padding(end = 16.dp, bottom = 16.dp, start = 16.dp)
-                            .fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    modifier = Modifier.padding(end = 16.dp, bottom = 16.dp, start = 16.dp).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     labelsToShow.forEach { labelType ->
                         when (labelType) {
-                            LabelType.CATEGORY ->
+                            RepositoryLabel.CATEGORY ->
                                 module.categories
                                     ?.firstOrNull()
                                     .nullable { category ->
@@ -207,7 +206,7 @@ fun ModuleItemDetailed(
                                         )
                                     }
 
-                            LabelType.LICENSE ->
+                            RepositoryLabel.LICENSE ->
                                 module.license.nullable { license ->
                                     LabelItem(
                                         icon = R.drawable.tag,
@@ -215,7 +214,7 @@ fun ModuleItemDetailed(
                                     )
                                 }
 
-                            LabelType.ANTIFEATURES ->
+                            RepositoryLabel.ANTIFEATURES ->
                                 LabelItem(
                                     icon = R.drawable.alert_triangle,
                                     text = stringResource(id = R.string.view_module_antifeatures),
@@ -226,12 +225,12 @@ fun ModuleItemDetailed(
                                         ),
                                 )
 
-                            LabelType.INSTALLED ->
+                            RepositoryLabel.INSTALLED ->
                                 LabelItem(
                                     text = stringResource(id = R.string.module_installed),
                                 )
 
-                            LabelType.UPDATABLE ->
+                            RepositoryLabel.UPDATABLE ->
                                 LabelItem(
                                     text = stringResource(id = R.string.module_new),
                                     style =

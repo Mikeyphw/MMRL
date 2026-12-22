@@ -1,6 +1,4 @@
 package com.dergoogler.mmrl.ui.providable
 
-import androidx.compose.runtime.staticCompositionLocalOf
-import com.dergoogler.mmrl.datastore.model.UserPreferences
-
-val LocalUserPreferences = staticCompositionLocalOf { UserPreferences() }
+// The application and datastore UI must observe the same provided preference instance.
+val LocalUserPreferences = com.dergoogler.mmrl.datastore.providable.LocalUserPreferences

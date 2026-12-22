@@ -3,6 +3,8 @@ package com.dergoogler.mmrl.ui.screens.repository
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +26,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.dergoogler.mmrl.R
+import com.dergoogler.mmrl.model.online.RepositoryListing
+import com.dergoogler.mmrl.model.online.RepositoryLabel
 import com.dergoogler.mmrl.ext.nullable
 import com.dergoogler.mmrl.ui.component.LabelItem
 import com.dergoogler.mmrl.ui.component.LabelItemDefaults
@@ -34,6 +38,7 @@ import com.dergoogler.mmrl.ui.providable.LocalOnlineModuleState
 import com.dergoogler.mmrl.ui.providable.LocalUserPreferences
 import com.dergoogler.mmrl.utils.toFormattedDateSafely
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModuleItemCompact(
     modifier: Modifier = Modifier,
@@ -53,8 +58,8 @@ fun ModuleItemCompact(
 
     val userPreferences = LocalUserPreferences.current
     val menu = userPreferences.repositoryMenu
-    val hasLabel =
-        showLabels && ((state.hasLicense && menu.showLicense) || state.installed || (module.track.hasAntifeatures && menu.showAntiFeatures))
+    val labels = RepositoryListing.visibleLabels(module, state, menu)
+    val hasLabel = showLabels && labels.isNotEmpty()
     val isVerified = module.isVerified && menu.showVerified
 
     Row(
@@ -127,23 +132,23 @@ fun ModuleItemCompact(
                         stringResource(
                             id = R.string.module_update_at,
                             state.lastUpdated.toFormattedDateSafely,
-                        ),
+                        ) + if (menu.showStars && module.stars != null) " · ★ ${module.stars}" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
             }
 
             if (hasLabel) {
-                Row(
+                FlowRow(
                     modifier = Modifier.padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (menu.showLicense && module.hasLicense) {
+                    if (RepositoryLabel.LICENSE in labels) {
                         module.license?.let { LabelItem(text = it) }
                     }
 
-                    if (menu.showAntiFeatures) {
+                    if (RepositoryLabel.ANTIFEATURES in labels) {
                         module.track.antifeatures?.let {
                             if (it.isNotEmpty()) {
                                 LabelItem(
@@ -158,8 +163,11 @@ fun ModuleItemCompact(
                         }
                     }
 
+                    if (RepositoryLabel.CATEGORY in labels) {
+                        module.categories?.firstOrNull()?.let { LabelItem(text = it) }
+                    }
                     when {
-                        state.updatable ->
+                        RepositoryLabel.UPDATABLE in labels ->
                             LabelItem(
                                 text = stringResource(id = R.string.module_new),
                                 style =
@@ -169,7 +177,7 @@ fun ModuleItemCompact(
                                     ),
                             )
 
-                        state.installed ->
+                        RepositoryLabel.INSTALLED in labels ->
                             LabelItem(text = stringResource(id = R.string.module_installed))
                     }
                 }

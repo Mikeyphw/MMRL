@@ -179,20 +179,37 @@ internal fun UnifiedBrowserPanel(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ModuleBadges(row: BrowserRow, onAction: (BrowserBadgeAction) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(Modifier.padding(horizontal = 8.dp)) {
         BrowserPresentation.badges(row).forEach { badge ->
-            val (container, content) = when (badge.tone) {
-                BrowserBadgeTone.NORMAL -> colors.secondaryContainer to colors.onSecondaryContainer
-                BrowserBadgeTone.ACCENT -> colors.primaryContainer to colors.onPrimaryContainer
-                BrowserBadgeTone.WARNING -> colors.tertiaryContainer to colors.onTertiaryContainer
+            val icon = when (badge.action) {
+                BrowserBadgeAction.INSTALLED -> R.drawable.circle_check_filled
+                BrowserBadgeAction.POLICY -> when (row.policy?.mode) {
+                    com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode.IGNORE_UPDATES -> R.drawable.shield_off
+                    com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode.MAX_VERSION_CODE -> R.drawable.shield
+                    com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode.PIN_CURRENT -> R.drawable.shield_lock
+                    else -> R.drawable.shield_off
+                }
+                BrowserBadgeAction.UPDATE -> R.drawable.device_mobile_down
+                BrowserBadgeAction.SOURCES -> if (badge.label.startsWith("GitHub")) R.drawable.brand_github
+                    else if (row.sources.count { it != BrowserSource.INSTALLED } == 1 && BrowserSource.UPDATE_JSON in row.sources) R.drawable.link
+                    else R.drawable.stack_3
+                BrowserBadgeAction.PROBLEMS -> R.drawable.alert_triangle
             }
-            AssistChip(
-                onClick = { onAction(badge.action) },
-                label = { Text(badge.label) },
-                colors = AssistChipDefaults.assistChipColors(containerColor = container, labelColor = content),
-            )
+            ModuleStatusIcon(icon, badge.label, badge.tone) { onAction(badge.action) }
         }
+    }
+}
+
+@Composable
+internal fun ModuleStatusIcon(icon: Int, label: String, tone: BrowserBadgeTone, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tint = when (tone) {
+        BrowserBadgeTone.NORMAL -> colors.onSurfaceVariant
+        BrowserBadgeTone.ACCENT -> colors.primary
+        BrowserBadgeTone.WARNING -> colors.tertiary
+    }
+    IconButton(onClick = onClick) {
+        Icon(painterResource(icon), contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -326,6 +343,8 @@ private fun DetailsDialog(row: BrowserRow, problemsOnly: Boolean, onRepositories
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (row.id.isNotBlank()) Text("ID: ${row.id}")
             row.installed.forEach { Text("${it.id.id}: ${it.version} (${it.versionCode}) · ${it.state.label()}") }
+            if (!problemsOnly && row.installed.isNotEmpty() && row.variants.isEmpty() && row.directUrl == null)
+                Text("No associated repository or update URL", color = MaterialTheme.colorScheme.onSurfaceVariant)
             row.policy?.let { Text(it.statusLabel(row.latest?.version)) }
             if (row.legacyIgnored) Text("Legacy update notifications disabled")
             row.latest?.let { Text("Latest available: ${it.versionDisplay}") }

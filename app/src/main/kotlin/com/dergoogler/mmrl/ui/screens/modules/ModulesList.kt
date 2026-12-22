@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.AssistChip
 import com.dergoogler.mmrl.model.unified.BrowserRow
 import com.dergoogler.mmrl.model.unified.BrowserBadgeAction
 import com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode
@@ -226,7 +225,7 @@ internal fun InstalledModuleCard(
                     }
                 }
             } else if ((policy != null && policy.mode != ModuleVersionPolicyMode.FOLLOW_LATEST) || legacyIgnored) {
-                AssistChip(onClick = { editingPolicy = true }, label = { Text(policy?.statusLabel() ?: "Updates muted") })
+                ModuleStatusIcon(R.drawable.shield_lock, policy?.statusLabel() ?: "Updates muted", com.dergoogler.mmrl.model.unified.BrowserBadgeTone.WARNING) { editingPolicy = true }
             }
         },
         overflowContent = {

@@ -15,7 +15,7 @@ import com.dergoogler.mmrl.repository.ModuleUpdateSelection
 enum class BrowserView { ALL, INSTALLED, REPOSITORIES, UPDATES, PROBLEMS, GITHUB }
 enum class BrowserSource { INSTALLED, CATALOG, KERNELSU, GITHUB_RELEASE, GITHUB_NIGHTLY, UPDATE_JSON }
 enum class BrowserSort { NAME, INSTALLED, UPDATES, PROBLEMS, RECENT }
-enum class BrowserProblem { AMBIGUOUS_ID, INVALID_ID, NO_SOURCE, DIRECT_UNAVAILABLE, SOURCE_DISABLED, SOURCE_INCOMPATIBLE, NO_VERSIONS, DEVICE_INCOMPATIBLE, UPDATE_PENDING, DISABLED, REMOVAL_PENDING, POLICY_BLOCKED, BLACKLISTED, PROVIDER_OFFLINE }
+enum class BrowserProblem { AMBIGUOUS_ID, INVALID_ID, DIRECT_UNAVAILABLE, SOURCE_DISABLED, SOURCE_INCOMPATIBLE, NO_VERSIONS, DEVICE_INCOMPATIBLE, UPDATE_PENDING, REMOVAL_PENDING, POLICY_BLOCKED, BLACKLISTED, PROVIDER_OFFLINE }
 data class BrowserDevice(val sdk: Int, val model: String, val abis: List<String>, val platform: Platform, val managerVersion: Int?, val alive: Boolean)
 
 // Repo equality is URL-only: keep the mutable catalog attributes in the evidence identity.
@@ -106,14 +106,12 @@ object UnifiedBrowser {
             val problems = buildSet {
                 if (locals.size > 1 || sources.groupBy { it.repository.repo.url }.any { it.value.size > 1 }) add(BrowserProblem.AMBIGUOUS_ID)
                 if (!valid) add(BrowserProblem.INVALID_ID)
-                if (locals.isNotEmpty() && sources.isEmpty() && url == null) add(BrowserProblem.NO_SOURCE)
                 if (url != null && directItem == null) add(BrowserProblem.DIRECT_UNAVAILABLE)
                 if (sources.any { !it.repository.enabled }) add(BrowserProblem.SOURCE_DISABLED)
                 if (sources.any { !it.repository.compatible }) add(BrowserProblem.SOURCE_INCOMPATIBLE)
                 if (sources.any { !it.deviceCompatible }) add(BrowserProblem.DEVICE_INCOMPATIBLE)
                 if (sources.any { it.module.versions.isEmpty() }) add(BrowserProblem.NO_VERSIONS)
                 if (locals.any { it.state == State.UPDATE }) add(BrowserProblem.UPDATE_PENDING)
-                if (locals.any { it.state == State.DISABLE }) add(BrowserProblem.DISABLED)
                 if (locals.any { it.state == State.REMOVE }) add(BrowserProblem.REMOVAL_PENDING)
                 if (policyError || (local != null && latest != null && update != latest)) add(BrowserProblem.POLICY_BLOCKED)
                 if (id in blacklisted) add(BrowserProblem.BLACKLISTED)

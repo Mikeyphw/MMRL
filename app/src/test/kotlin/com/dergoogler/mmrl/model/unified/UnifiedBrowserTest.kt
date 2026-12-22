@@ -78,7 +78,7 @@ class UnifiedBrowserTest {
         assertNull(collision.update)
         assertFalse(rows(locals = listOf(local(state = State.UPDATE)), repos = listOf(source)).single().canUpdate)
         assertFalse(rows(repos = listOf(source), d = device.copy(alive = false)).single().manageable)
-        assertTrue(rows().single().problems.contains(BrowserProblem.NO_SOURCE))
+        assertTrue(rows().single().problems.isEmpty())
     }
 
     @Test fun emptyGitHubSourceDoesNotInventModuleIdentity() {
@@ -152,5 +152,17 @@ class UnifiedBrowserTest {
         assertTrue(BrowserPresentation.installable(rows(locals = emptyList(), repos = listOf(a), blacklisted = setOf("mod")).single()).isEmpty())
         val pinned = rows(locals = emptyList(), repos = listOf(a), policies = mapOf("mod" to ModuleVersionPolicy.pinCurrent("mod", "1", 1))).single()
         assertTrue(BrowserPresentation.installable(pinned).isEmpty())
+    }
+
+    @Test fun disabledAndSourcelessModulesAreNormalAndStillFilterableByState() {
+        val installedOnly = rows().single()
+        val disabled = rows(locals = listOf(local(state = State.DISABLE))).single()
+        assertTrue(installedOnly.problems.isEmpty())
+        assertTrue(disabled.problems.isEmpty())
+        assertTrue(UnifiedBrowser.filter(listOf(installedOnly, disabled), BrowserView.PROBLEMS, "").isEmpty())
+        assertEquals(listOf(disabled), UnifiedBrowser.filter(listOf(installedOnly, disabled), BrowserView.INSTALLED, "", state = State.DISABLE))
+        assertFalse(BrowserPresentation.badges(disabled).any { it.action == BrowserBadgeAction.PROBLEMS })
+        val genuinelyUnavailable = rows(locals = listOf(local(state = State.DISABLE)), d = device.copy(alive = false)).single()
+        assertEquals(setOf(BrowserProblem.PROVIDER_OFFLINE), genuinelyUnavailable.problems)
     }
 }
