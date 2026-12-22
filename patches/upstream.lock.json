@@ -1,5 +1,5 @@
 {
-  "patch_only_tree": "c96e05846b6628483d08015d03352463cb7cbbf9",
+  "patch_only_tree": "534037f9460afa438f15d13a7b8b9683cd02af76",
   "patches": [
     {
       "bytes": 11893,
@@ -35,7 +35,7 @@
       "sha256": "8d95d45a93d9a695cba0f0db1a8a2ac93f2ca3bfbd239e38d01b27bd9afb41e4"
     },
     {
-      "bytes": 232625,
+      "bytes": 252118,
       "file": "patches/03-source-integration.patch",
       "id": "03-source-integration",
       "paths": [
@@ -78,6 +78,8 @@
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/RepositoriesScreen.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/repositories/items/BulkBottomSheet.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/DownloadPathItem.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/ThemePaletteItem.kt",
+        "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/screens/AppThemeScreen.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/items/ChangelogItem.kt",
         "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/other/OtherScreen.kt",
@@ -98,17 +100,18 @@
         "compat/src/main/kotlin/com/dergoogler/mmrl/compat/PermissionCompat.kt",
         "platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/BaseModuleManager.kt",
         "platform/src/main/kotlin/com/dergoogler/mmrl/platform/manager/MagiskModuleManager.kt",
-        "ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt"
+        "ui/src/main/kotlin/com/dergoogler/mmrl/ui/component/listItem/dsl/component/TextEditDialogItem.kt",
+        "ui/src/main/kotlin/com/dergoogler/mmrl/ui/theme/Colors.kt"
       ],
-      "post_tree": "c96e05846b6628483d08015d03352463cb7cbbf9",
+      "post_tree": "534037f9460afa438f15d13a7b8b9683cd02af76",
       "pre_tree": "9472e36806fd91607d6920927caac70737829fc0",
       "requires": [
         "02-hosted-controls"
       ],
-      "sha256": "718085df866f378e3ba08f56b2b765d170bfb6e4d256fc61943ac1516f9504aa"
+      "sha256": "dd0de034bfd695c27edc4b8c8d07646842f794247cd7596d7b967df968837b87"
     }
   ],
-  "projection_tree": "e7b2bf05236af38354190105fcc79d0727053a48",
+  "projection_tree": "02b008ad2c6a4f77cc8df5a6a2f6cc560024c533",
   "retained": [
     {
       "mode": "100644",
@@ -178,9 +181,15 @@
     },
     {
       "mode": "100644",
-      "oid": "c6f80bb7df8f3ce6532f33be516e32f37ed2626d",
+      "oid": "76a0c7055dfc556f2d1177b1699fc40f0e649875",
+      "path": "app/src/main/kotlin/com/dergoogler/mmrl/model/unified/BrowserPresentation.kt",
+      "sha256": "a8aebadc25991f14427b581bbd46fdfd87d0023e5b4983455013fe05b585e441"
+    },
+    {
+      "mode": "100644",
+      "oid": "783e420732214fa4a05f18923f88f6451cea5019",
       "path": "app/src/main/kotlin/com/dergoogler/mmrl/model/unified/UnifiedBrowser.kt",
-      "sha256": "8a7494bbbba3e4d987191f7f21d6a6b83a54120cd135397296240ac206b46e7a"
+      "sha256": "befb34b8c436c1e95b459461915143caa0dfa90b9c525c2d45a52a96ef28d34e"
     },
     {
       "mode": "100644",
@@ -292,9 +301,9 @@
     },
     {
       "mode": "100644",
-      "oid": "800b555e8963aed9f39f3a5a369e56781fc455b7",
+      "oid": "48ab6a98871241b127322f7063c550332332086c",
       "path": "app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/UnifiedBrowserPanel.kt",
-      "sha256": "9a316236bd1eed0fd66074fd08da7dc24fd4a68152d6867773895e9528732a72"
+      "sha256": "fd50d3bbab5465094cd38f222239d5a25682dee358b7ed739d3301f0adcec971"
     },
     {
       "mode": "100644",
@@ -340,9 +349,9 @@
     },
     {
       "mode": "100644",
-      "oid": "9c6ac9e86f14ee952fd5bef656be57161d61e182",
+      "oid": "d57c7c8b9cd4bc8ff51d772d4e27936846853f9a",
       "path": "app/src/test/kotlin/com/dergoogler/mmrl/model/unified/UnifiedBrowserTest.kt",
-      "sha256": "b889e11f7035efc2bd71fd17076fe3286e8fd543e01225035aac7972beb390f2"
+      "sha256": "f0e157e10bad422eba82c6759253621edf0f301d75ef08107216e0432a5f0ea0"
     },
     {
       "mode": "100644",
@@ -394,6 +403,12 @@
     },
     {
       "mode": "100644",
+      "oid": "2d7444a93bf6f47f0b246aed12780844942e8e76",
+      "path": "app/src/test/kotlin/com/dergoogler/mmrl/ui/theme/MonetThemePolicyTest.kt",
+      "sha256": "58cde0a180da83271b2578e9e2cd7f401786230214fe6f60403a36d07753f785"
+    },
+    {
+      "mode": "100644",
       "oid": "8045aa6c42dedad60ab9ebb2366e8ff612bad0ef",
       "path": "docs/reconstruction/B01-audit.md",
       "sha256": "c4d77e318d5e5b3f3a55b28a88fa79db00e12513f4d824288092cf58ab7342c6"
@@ -424,9 +439,15 @@
     },
     {
       "mode": "100644",
-      "oid": "f8b55774c9885e42ff5aec6da39251b09eb75558",
+      "oid": "9fc15fee7f8c31d704391f38bcd2540b0cdea6ab",
+      "path": "docs/reconstruction/B06-audit.md",
+      "sha256": "96b3d7f3bfd2c9d3f9f4829ce144411b1eb50313ae7ff6ca85c6e468628a5464"
+    },
+    {
+      "mode": "100644",
+      "oid": "9482105e6766519f8bedfc70d6f5b774404b5404",
       "path": "docs/reconstruction/ROADMAP.md",
-      "sha256": "3317ecdcf31da692e5c802cc441639f15013eb4ff6d08e67372d80edd379a6fa"
+      "sha256": "e65a3e83f8e6818fe7972c53f7498894bd068ea4041dcca3dd79eb4cd1e1d698"
     },
     {
       "mode": "100644",
@@ -481,6 +502,12 @@
       "oid": "127eb89afaf45293b169274009eb706f7606ce74",
       "path": "tests/test_reconstruction.py",
       "sha256": "cf9586b687b4f41b9d2df9ddb61f005a1dafe06a973681827c718b93345be555"
+    },
+    {
+      "mode": "100644",
+      "oid": "ad0c3a7e4bddef150b6e0882b9a5a9f38d8b3e03",
+      "path": "ui/src/main/kotlin/com/dergoogler/mmrl/ui/theme/MonetThemePolicy.kt",
+      "sha256": "27c92e49f08f9e5437415a3337751d8ab348a4bf7b0bffeb70504c34c3a00de1"
     },
     {
       "mode": "100644",

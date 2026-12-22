@@ -2542,10 +2542,18 @@ index 92dbf8484c180ca2e422cb82aac62135fd73921a..3383f395c4c933c841e206ec82559945
          },
      )
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModuleItem.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModuleItem.kt
-index 51251cc814ea34dda5a24d43f76b832d733fe122..8dc8f52f9e0a9912697045cb7d05e0f0578ff135 100644
+index 51251cc814ea34dda5a24d43f76b832d733fe122..3fa7a1be65eb5d9bcd3e304ac47ff03e7e6fa818 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModuleItem.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModuleItem.kt
-@@ -78,6 +78,7 @@ import kotlinx.coroutines.launch
+@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.HorizontalDivider
+ import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
+ import androidx.compose.material3.LinearProgressIndicator
+ import androidx.compose.material3.LocalContentColor
+ import androidx.compose.material3.MaterialTheme
+@@ -78,6 +79,7 @@ import kotlinx.coroutines.launch
  @Composable
  fun ModuleItem(
      progress: Float,
@@ -2553,15 +2561,70 @@ index 51251cc814ea34dda5a24d43f76b832d733fe122..8dc8f52f9e0a9912697045cb7d05e0f0
      indeterminate: Boolean = false,
      alpha: Float = 1f,
      decoration: TextDecoration = TextDecoration.None,
-@@ -93,6 +94,7 @@ fun ModuleItem(
+@@ -93,6 +95,9 @@ fun ModuleItem(
      trailingButton:
          @Composable()
          (LiteRowScope.() -> Unit),
 +    policyContent: (@Composable () -> Unit)? = null,
++    overflowContent: (@Composable () -> Unit)? = null,
++    compact: Boolean = false,
      isBlacklisted: Boolean = false,
      isProviderAlive: Boolean,
  ) {
-@@ -299,6 +301,8 @@ fun ModuleItem(
+@@ -111,14 +116,14 @@ fun ModuleItem(
+         }
+ 
+     val isWebUIXNotInstalled =
+-        remember(context) {
++        remember(context, userPreferences.webuixPackageName) {
+             !context.isPackageInstalled(userPreferences.webuixPackageName)
+         }
+ 
+     val launch = userPreferences.webUILauncher(context, module)
+ 
+     val clicker: (() -> Unit)? =
+-        remember(canWenUIAccessed) {
++        remember(canWenUIAccessed, isWebUIXNotInstalled, launch) {
+             canWenUIAccessed nullable jump@{
+                 if (isWebUIXNotInstalled) {
+                     requiredAppBottomSheet = true
+@@ -142,7 +147,8 @@ fun ModuleItem(
+                     width = 1.dp,
+                     color = MaterialTheme.colorScheme.errorContainer,
+                 ),
+-        onClick = clicker,
++        color = MaterialTheme.colorScheme.surfaceContainerLow,
++        tonalElevation = 0.dp,
+     ) {
+         indicator.nullable {
+             Absolute(
+@@ -190,7 +196,7 @@ fun ModuleItem(
+                     spaceBetweenItem = 2.dp,
+                 ) {
+                     val name =
+-                        remember {
++                        remember(module) {
+                             module.config.name ?: module.name
+                         }
+ 
+@@ -251,6 +257,7 @@ fun ModuleItem(
+                 }
+ 
+                 switch?.invoke()
++                overflowContent?.invoke()
+             }
+ 
+             val bbEnabled =
+@@ -268,7 +275,7 @@ fun ModuleItem(
+                 text = desc,
+                 bbEnabled = bbEnabled,
+                 style = MaterialTheme.typography.bodySmall,
+-                maxLines = 5,
++                maxLines = if (compact) 2 else 5,
+                 overflow = TextOverflow.Ellipsis,
+                 textDecoration = decoration,
+                 color = MaterialTheme.colorScheme.outline,
+@@ -299,6 +306,8 @@ fun ModuleItem(
                  )
              }
  
@@ -2570,7 +2633,7 @@ index 51251cc814ea34dda5a24d43f76b832d733fe122..8dc8f52f9e0a9912697045cb7d05e0f0
              when {
                  indeterminate ->
                      LinearProgressIndicator(
-@@ -310,16 +314,10 @@ fun ModuleItem(
+@@ -310,16 +319,10 @@ fun ModuleItem(
                                  .fillMaxWidth(),
                      )
  
@@ -2591,11 +2654,37 @@ index 51251cc814ea34dda5a24d43f76b832d733fe122..8dc8f52f9e0a9912697045cb7d05e0f0
  
                  else ->
                      HorizontalDivider(
+@@ -336,6 +339,11 @@ fun ModuleItem(
+                         .fillMaxWidth(),
+                 verticalAlignment = VerticalAlignment.Center,
+             ) {
++                if (clicker != null) {
++                    IconButton(onClick = clicker) {
++                        Icon(painterResource(R.drawable.sandbox), contentDescription = "Open module WebUI or configuration")
++                    }
++                }
+                 startTrailingButton?.invoke(this)
+                 Spacer(modifier = Modifier.weight(1f))
+                 trailingButton.invoke(this)
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
-index b7d998cae1dc72c5c985f65394048c5834d73951..a14480b4d6f927fad37581e96b96cfe35673eec6 100644
+index b7d998cae1dc72c5c985f65394048c5834d73951..9e620708064059bfd6bff4374a41408d902da0de 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
 +++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesList.kt
-@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.items
+@@ -1,6 +1,13 @@
+ package com.dergoogler.mmrl.ui.screens.modules
+ 
+ import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.AssistChip
++import com.dergoogler.mmrl.model.unified.BrowserRow
++import com.dergoogler.mmrl.model.unified.BrowserBadgeAction
++import com.dergoogler.mmrl.model.local.ModuleVersionPolicyMode
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.PaddingValues
+ import androidx.compose.foundation.layout.Spacer
+@@ -15,6 +22,8 @@ import androidx.compose.foundation.lazy.items
  import androidx.compose.material3.FilledTonalButton
  import androidx.compose.material3.Icon
  import androidx.compose.material3.Switch
@@ -2604,7 +2693,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..a14480b4d6f927fad37581e96b96cfe3
  import androidx.compose.material3.Text
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.CompositionLocalProvider
-@@ -87,7 +89,7 @@ fun ScaffoldScope.ModulesList(
+@@ -87,7 +96,7 @@ fun ScaffoldScope.ModulesList(
                  CompositionLocalProvider(
                      LocalModule provides module,
                  ) {
@@ -2613,7 +2702,7 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..a14480b4d6f927fad37581e96b96cfe3
                          viewModel = viewModel,
                          onDownload = onDownload,
                          isProviderAlive = isProviderAlive,
-@@ -110,25 +112,21 @@ fun ScaffoldScope.ModulesList(
+@@ -110,25 +119,25 @@ fun ScaffoldScope.ModulesList(
  }
  
  @Composable
@@ -2624,6 +2713,10 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..a14480b4d6f927fad37581e96b96cfe3
      isProviderAlive: Boolean,
 +    selectedUpdate: VersionItem? = null,
 +    useUnifiedSelection: Boolean = false,
++    row: BrowserRow? = null,
++    compact: Boolean = false,
++    onBadgeAction: (BrowserBadgeAction) -> Unit = {},
++    onCopyEvidence: () -> Unit = {},
  ) {
      val context = LocalContext.current
      val module = LocalModule.current
@@ -2645,8 +2738,12 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..a14480b4d6f927fad37581e96b96cfe3
  
      val isModuleSwitchChecked = remember(module.state) {
          module.state == State.ENABLE
-@@ -149,10 +147,18 @@ private fun ModuleItem(
-         isProviderAlive && module.state != State.REMOVE && module.state != State.DISABLE
+@@ -146,15 +155,24 @@ private fun ModuleItem(
+     }
+ 
+     val isActionEnabled = remember(isProviderAlive, module.state) {
+-        isProviderAlive && module.state != State.REMOVE && module.state != State.DISABLE
++        isProviderAlive && module.state == State.ENABLE
      }
  
 -    val isBlacklisted by Blacklist.isBlacklisted(blacklist)
@@ -2666,8 +2763,11 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..a14480b4d6f927fad37581e96b96cfe3
 +    val progress = viewModel.getProgress(item, module.id.id)
  
      var open by remember { mutableStateOf(false) }
++    var menuOpen by remember { mutableStateOf(false) }
  
-@@ -169,6 +175,7 @@ private fun ModuleItem(
+     VersionItemBottomSheetIfNeeded(
+         open = open,
+@@ -169,6 +187,7 @@ private fun ModuleItem(
          isProviderAlive = isProviderAlive,
          isBlacklisted = isBlacklisted,
          progress = progress,
@@ -2675,16 +2775,96 @@ index b7d998cae1dc72c5c985f65394048c5834d73951..a14480b4d6f927fad37581e96b96cfe3
          indeterminate = ops.isOpsRunning,
          alpha =
              when (module.state) {
-@@ -194,6 +201,9 @@ private fun ModuleItem(
-                 else -> {}
+@@ -184,20 +203,56 @@ private fun ModuleItem(
+             Switch(
+                 checked = isModuleSwitchChecked,
+                 onCheckedChange = ops.toggle,
+-                enabled = isModuleEnabled,
++                enabled = isModuleEnabled && !ops.isOpsRunning,
+             )
+         },
+         indicator = {
+-            when (module.state) {
+-                State.REMOVE -> StateIndicator(R.drawable.trash)
+-                State.UPDATE -> StateIndicator(R.drawable.device_mobile_down)
+-                else -> {}
++            if (row == null) {
++                when (module.state) {
++                    State.REMOVE -> StateIndicator(R.drawable.trash)
++                    State.UPDATE -> StateIndicator(R.drawable.device_mobile_down)
++                    else -> {}
++                }
++            }
++        },
++        compact = compact,
++        policyContent = {
++            if (row != null) {
++                ModuleBadges(row) { action ->
++                    when (action) {
++                        BrowserBadgeAction.POLICY -> editingPolicy = true
++                        BrowserBadgeAction.UPDATE -> if (item != null) open = true else onBadgeAction(action)
++                        else -> onBadgeAction(action)
++                    }
++                }
++            } else if ((policy != null && policy.mode != ModuleVersionPolicyMode.FOLLOW_LATEST) || legacyIgnored) {
++                AssistChip(onClick = { editingPolicy = true }, label = { Text(policy?.statusLabel() ?: "Updates muted") })
++            }
++        },
++        overflowContent = {
++            Box {
++                IconButton(onClick = { menuOpen = true }) {
++                    Icon(painterResource(R.drawable.dots_vertical), contentDescription = "Module options")
++                }
++                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
++                    DropdownMenuItem(text = { Text("Version policy") }, onClick = { menuOpen = false; editingPolicy = true })
++                    if (row != null) {
++                        DropdownMenuItem(text = { Text("Module details") }, onClick = { menuOpen = false; onBadgeAction(BrowserBadgeAction.INSTALLED) })
++                        if (row.variants.isNotEmpty() || row.directUrl != null) {
++                            DropdownMenuItem(text = { Text("Sources") }, onClick = { menuOpen = false; onBadgeAction(BrowserBadgeAction.SOURCES) })
++                        }
++                        if (row.problems.isNotEmpty()) {
++                            DropdownMenuItem(text = { Text("Problems") }, onClick = { menuOpen = false; onBadgeAction(BrowserBadgeAction.PROBLEMS) })
++                        }
++                        DropdownMenuItem(text = { Text("Copy evidence") }, onClick = { menuOpen = false; onCopyEvidence() })
++                    }
++                }
              }
          },
-+        policyContent = {
-+            TextButton(onClick = { editingPolicy = true }) { Text(policy?.statusLabel() ?: if (legacyIgnored) "Legacy update notifications off" else "Version policy: following latest") }
-+        },
          startTrailingButton = {
              module.hasAction.rememberTrue {
                  ActionButton(
+-                    enabled = isActionEnabled,
++                    enabled = isActionEnabled && !ops.isOpsRunning,
+                     onClick =
+                         remember {
+                             {
+@@ -211,7 +266,7 @@ private fun ModuleItem(
+             }
+         },
+         trailingButton = {
+-            item?.let { itm ->
++            item?.takeIf { row == null }?.let { itm ->
+                 val hasUpdate = remember(itm, module.versionCode) {
+                     itm.versionCode > module.versionCode
+                 }
+@@ -238,7 +293,7 @@ private fun ModuleItem(
+ 
+             RemoveOrRestore(
+                 module = module,
+-                enabled = isRemoveOrRestoreEnabled,
++                enabled = isRemoveOrRestoreEnabled && !ops.isOpsRunning,
+                 onClick = ops.change,
+             )
+         },
+@@ -354,7 +409,7 @@ private fun ActionButton(
+         Icon(
+             modifier = iconSize,
+             painter = painterResource(id = R.drawable.player_play),
+-            contentDescription = null,
++            contentDescription = "Run module action",
+         )
+     }
+ }
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt
 index f2957e11f99764f71b816db0a432546f5e879cbe..3b9b855d815ef2ed36f298f2082ecd626c294ae0 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/modules/ModulesScreen.kt
@@ -3053,6 +3233,191 @@ index 4ad5501b105c9b6c43b48f29e6e19bcfa132ea50..440c972c2fee3b8f670b291d15da2cf7
          )
      }
  }
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/ThemePaletteItem.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/ThemePaletteItem.kt
+deleted file mode 100644
+index 2b07ba6c72c6ece5f4b444116b29f001cdf14d19..0000000000000000000000000000000000000000
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/items/ThemePaletteItem.kt
++++ /dev/null
+@@ -1,139 +0,0 @@
+-package com.dergoogler.mmrl.ui.screens.settings.appearance.items
+-
+-import androidx.compose.foundation.background
+-import androidx.compose.foundation.clickable
+-import androidx.compose.foundation.interaction.MutableInteractionSource
+-import androidx.compose.foundation.layout.Arrangement
+-import androidx.compose.foundation.layout.Box
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.FlowRow
+-import androidx.compose.foundation.layout.Spacer
+-import androidx.compose.foundation.layout.fillMaxHeight
+-import androidx.compose.foundation.layout.fillMaxSize
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.layout.size
+-import androidx.compose.foundation.shape.CircleShape
+-import androidx.compose.foundation.shape.RoundedCornerShape
+-import androidx.compose.material3.Icon
+-import androidx.compose.material3.surfaceColorAtElevation
+-import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.remember
+-import androidx.compose.ui.Alignment
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.draw.clip
+-import androidx.compose.ui.res.painterResource
+-import androidx.compose.ui.unit.dp
+-import com.dergoogler.mmrl.R
+-import com.dergoogler.mmrl.ui.theme.Colors
+-import dev.dergoogler.mmrl.compat.BuildCompat
+-
+-@Composable
+-fun ThemePaletteItem(
+-    themeColor: Int,
+-    isDarkMode: Boolean,
+-    onChange: (Int) -> Unit,
+-) {
+-    FlowRow(
+-        modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+-        verticalArrangement = Arrangement.spacedBy(8.dp),
+-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+-    ) {
+-        if (BuildCompat.atLeastS) {
+-            ThemeColorItem(
+-                id = Colors.Dynamic.id,
+-                themeColor = themeColor,
+-                isDarkMode = isDarkMode,
+-            ) {
+-                onChange(it)
+-            }
+-        }
+-
+-        Colors.getColorIds().forEach {
+-            ThemeColorItem(
+-                id = it,
+-                themeColor = themeColor,
+-                isDarkMode = isDarkMode,
+-            ) { value ->
+-                onChange(value)
+-            }
+-        }
+-    }
+-}
+-
+-@Composable
+-private fun ThemeColorItem(
+-    id: Int,
+-    themeColor: Int,
+-    isDarkMode: Boolean,
+-    onClick: (Int) -> Unit,
+-) {
+-    val color = Colors.getColor(id)
+-    val colorScheme = if (isDarkMode) color.darkColorScheme else color.lightColorScheme
+-    val selected = id == themeColor
+-
+-    Box(
+-        modifier =
+-            Modifier
+-                .clip(RoundedCornerShape(15.dp))
+-                .clickable(
+-                    onClick = { onClick(id) },
+-                    indication = null,
+-                    interactionSource = remember { MutableInteractionSource() },
+-                ).background(
+-                    color = colorScheme.surfaceColorAtElevation(3.dp),
+-                ).size(60.dp),
+-        contentAlignment = Alignment.Center,
+-    ) {
+-        Box(
+-            modifier =
+-                Modifier
+-                    .clip(CircleShape)
+-                    .fillMaxSize(0.75f),
+-            contentAlignment = Alignment.Center,
+-        ) {
+-            Column(
+-                modifier = Modifier.fillMaxSize(),
+-            ) {
+-                Spacer(
+-                    modifier =
+-                        Modifier
+-                            .fillMaxWidth()
+-                            .fillMaxHeight(0.5f)
+-                            .background(color = colorScheme.primaryContainer),
+-                )
+-
+-                Spacer(
+-                    modifier =
+-                        Modifier
+-                            .fillMaxSize()
+-                            .background(color = colorScheme.tertiaryContainer),
+-                )
+-            }
+-
+-            Spacer(
+-                modifier =
+-                    Modifier
+-                        .fillMaxSize(0.5f)
+-                        .clip(CircleShape)
+-                        .background(
+-                            color =
+-                                if (selected) {
+-                                    colorScheme.onPrimary
+-                                } else {
+-                                    colorScheme.primary
+-                                },
+-                        ),
+-            )
+-
+-            if (selected) {
+-                Icon(
+-                    modifier = Modifier.size(36.dp),
+-                    painter = painterResource(id = R.drawable.circle_check_filled),
+-                    contentDescription = null,
+-                    tint = colorScheme.primary,
+-                )
+-            }
+-        }
+-    }
+-}
+diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/screens/AppThemeScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/screens/AppThemeScreen.kt
+index ea72678ae612a2f3e7131cde3308049bf0570da2..585b8c5b2a1b97707318767966c8fb727214b77d 100644
+--- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/screens/AppThemeScreen.kt
++++ b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/appearance/screens/AppThemeScreen.kt
+@@ -2,6 +2,11 @@ package com.dergoogler.mmrl.ui.screens.settings.appearance.screens
+ 
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.material3.Text
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.ui.unit.dp
++import android.os.Build
+ import androidx.compose.runtime.Composable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+@@ -13,7 +18,6 @@ import com.dergoogler.mmrl.ui.providable.LocalSettings
+ import com.dergoogler.mmrl.ui.providable.LocalUserPreferences
+ import com.dergoogler.mmrl.ui.screens.settings.appearance.items.DarkModeItem
+ import com.dergoogler.mmrl.ui.screens.settings.appearance.items.ExampleItem
+-import com.dergoogler.mmrl.ui.screens.settings.appearance.items.ThemePaletteItem
+ import com.dergoogler.mmrl.ui.screens.settings.appearance.items.TitleItem
+ import com.ramcosta.composedestinations.annotation.Destination
+ import com.ramcosta.composedestinations.annotation.RootGraph
+@@ -36,10 +40,11 @@ fun AppThemeScreen() {
+         }
+ 
+         TitleItem(text = stringResource(id = R.string.app_theme_palette))
+-        ThemePaletteItem(
+-            themeColor = userPreferences.themeColor,
+-            isDarkMode = userPreferences.isDarkMode(),
+-            onChange = viewModel::setThemeColor,
++        Text(
++            text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
++                "Dynamic colors follow your system wallpaper." else "Default Material colors (Android versions before 12).",
++            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
++            style = MaterialTheme.typography.bodyMedium,
+         )
+ 
+         TitleItem(text = stringResource(id = R.string.app_theme_dark_theme))
 diff --git a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt b/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt
 index adf82b5ec9a4de163a5f9da10672d8589c7b4814..ef1251f6fd4896f4cae2a8bf6bed737c2f7d17ca 100644
 --- a/app/src/main/kotlin/com/dergoogler/mmrl/ui/screens/settings/changelogs/ChangelogScreen.kt
@@ -4943,3 +5308,117 @@ index 24aeab6e5dd199ed648a38a1e1f4d00e8f1e11f6..401fe358f5062c2a79040d4b58cb75cc
                                          onValueChange = {
                                              text = it
                                              isError = onValid?.invoke(it) == false
+diff --git a/ui/src/main/kotlin/com/dergoogler/mmrl/ui/theme/Colors.kt b/ui/src/main/kotlin/com/dergoogler/mmrl/ui/theme/Colors.kt
+index d66acec25a2689c2a031a6414ccc53d6f4ba3745..ee9cdcd1c5a754509e8c08c96190887444e6c0e2 100644
+--- a/ui/src/main/kotlin/com/dergoogler/mmrl/ui/theme/Colors.kt
++++ b/ui/src/main/kotlin/com/dergoogler/mmrl/ui/theme/Colors.kt
+@@ -10,22 +10,8 @@ import androidx.compose.material3.dynamicLightColorScheme
+ import androidx.compose.runtime.Composable
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.platform.LocalContext
+-import com.dergoogler.mmrl.ui.theme.color.AlmondBlossomDarkScheme
+-import com.dergoogler.mmrl.ui.theme.color.AlmondBlossomLightScheme
+-import com.dergoogler.mmrl.ui.theme.color.JeufosseDarkScheme
+-import com.dergoogler.mmrl.ui.theme.color.JeufosseLightScheme
+ import com.dergoogler.mmrl.ui.theme.color.MMRLBaseDarkScheme
+ import com.dergoogler.mmrl.ui.theme.color.MMRLBaseLightScheme
+-import com.dergoogler.mmrl.ui.theme.color.PlainAuversDarkScheme
+-import com.dergoogler.mmrl.ui.theme.color.PlainAuversLightScheme
+-import com.dergoogler.mmrl.ui.theme.color.PoppyFieldDarkScheme
+-import com.dergoogler.mmrl.ui.theme.color.PoppyFieldLightScheme
+-import com.dergoogler.mmrl.ui.theme.color.PourvilleDarkScheme
+-import com.dergoogler.mmrl.ui.theme.color.PourvilleLightScheme
+-import com.dergoogler.mmrl.ui.theme.color.SoleilLevantDarkScheme
+-import com.dergoogler.mmrl.ui.theme.color.SoleilLevantLightScheme
+-import com.dergoogler.mmrl.ui.theme.color.WildRosesDarkScheme
+-import com.dergoogler.mmrl.ui.theme.color.WildRosesLightScheme
+ 
+ sealed class Colors(
+     val id: Int,
+@@ -42,80 +28,25 @@ sealed class Colors(
+         ) {
+         companion object {
+             @Suppress("ConstPropertyName")
+-            const val id = -1
++            const val id = MonetThemePolicy.DYNAMIC_ID
+         }
+     }
+ 
+-    data object Pourville : Colors(
+-        id = 0,
+-        lightColorScheme = PourvilleLightScheme,
+-        darkColorScheme = PourvilleDarkScheme,
+-    )
+-
+-    data object SoleilLevant : Colors(
+-        id = 1,
+-        lightColorScheme = SoleilLevantLightScheme,
+-        darkColorScheme = SoleilLevantDarkScheme,
+-    )
+-
+-    data object Jeufosse : Colors(
+-        id = 2,
+-        lightColorScheme = JeufosseLightScheme,
+-        darkColorScheme = JeufosseDarkScheme,
+-    )
+-
+-    data object PoppyField : Colors(
+-        id = 3,
+-        lightColorScheme = PoppyFieldLightScheme,
+-        darkColorScheme = PoppyFieldDarkScheme,
+-    )
+-
+-    data object AlmondBlossom : Colors(
+-        id = 4,
+-        lightColorScheme = AlmondBlossomLightScheme,
+-        darkColorScheme = AlmondBlossomDarkScheme,
+-    )
+-
+-    data object PlainAuvers : Colors(
+-        id = 5,
+-        lightColorScheme = PlainAuversLightScheme,
+-        darkColorScheme = PlainAuversDarkScheme,
+-    )
+-
+-    data object WildRoses : Colors(
+-        id = 6,
+-        lightColorScheme = WildRosesLightScheme,
+-        darkColorScheme = WildRosesDarkScheme,
+-    )
+-
+     data object MMRLBase : Colors(
+-        id = 7,
++        id = MonetThemePolicy.FALLBACK_ID,
+         lightColorScheme = MMRLBaseLightScheme,
+         darkColorScheme = MMRLBaseDarkScheme,
+     )
+ 
+     companion object {
+-        private val mColors
+-            get() =
+-                listOf(
+-                    Pourville,
+-                    SoleilLevant,
+-                    Jeufosse,
+-                    PoppyField,
+-                    AlmondBlossom,
+-                    PlainAuvers,
+-                    WildRoses,
+-                    MMRLBase,
+-                )
+-
+-        fun getColorIds(): List<Int> = mColors.map { it.id }
+-
++        /** Legacy persisted IDs are accepted without ever selecting a custom palette. */
+         @JvmStatic
+         fun Context.getThemeColor(id: Int): Colors =
+-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && id == Dynamic.id) {
++            if (MonetThemePolicy.resolve(Build.VERSION.SDK_INT, id) == Dynamic.id &&
++                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                 Dynamic(this)
+             } else {
+-                mColors[id]
++                MMRLBase
+             }
+ 
+         fun Context.getColorScheme(

@@ -8,13 +8,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dergoogler.mmrl.R
 import com.dergoogler.mmrl.model.local.LocalModule
 import com.dergoogler.mmrl.model.local.State
 import com.dergoogler.mmrl.model.online.VersionItem
@@ -39,7 +44,16 @@ private fun BrowserRepository.displaySource(): String =
         ?: NetworkPolicy.safeRequestOrigin(repo.url)
 
 private fun Enum<*>.label() = name.lowercase(Locale.ROOT).replace('_', ' ').replaceFirstChar { it.uppercase() }
+private fun BrowserSource.sourceLabel() = when (this) {
+    BrowserSource.CATALOG -> "MMRL repository"
+    BrowserSource.GITHUB_RELEASE -> "GitHub releases"
+    BrowserSource.GITHUB_NIGHTLY -> "GitHub nightlies"
+    BrowserSource.KERNELSU -> "KernelSU"
+    BrowserSource.UPDATE_JSON -> "Update JSON"
+    BrowserSource.INSTALLED -> "Installed"
+}
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun UnifiedBrowserPanel(
     innerPadding: PaddingValues,
@@ -48,17 +62,18 @@ internal fun UnifiedBrowserPanel(
     onDownload: (LocalModule, VersionItem, Boolean) -> Unit,
 ) {
     val rows by viewModel.browserRows.collectAsStateWithLifecycle()
-    var view by rememberSaveable { mutableStateOf(BrowserView.ALL) }
+    var view by rememberSaveable { mutableStateOf(BrowserView.INSTALLED) }
     var source by rememberSaveable { mutableStateOf<BrowserSource?>(null) }
     var state by rememberSaveable { mutableStateOf<State?>(null) }
     var problem by rememberSaveable { mutableStateOf<BrowserProblem?>(null) }
+    var problemsOnly by rememberSaveable { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(BrowserSort.NAME) }
     var compact by rememberSaveable { mutableStateOf(false) }
-    var classic by rememberSaveable { mutableStateOf(true) }
+    var filtersOpen by rememberSaveable { mutableStateOf(false) }
     val menu = LocalUserPreferences.current.modulesMenu
-    val filtered = remember(rows, view, query, source, state, problem, sort, menu) {
-        val result = UnifiedBrowser.filter(rows, view, query, source, state, problem, sort)
-        if (view != BrowserView.INSTALLED || sort != BrowserSort.NAME) result else {
+    val filtered = remember(rows, view, query, source, state, problem, problemsOnly, sort, menu) {
+        val result = UnifiedBrowser.filter(rows, if (problemsOnly) BrowserView.PROBLEMS else view, query, source, state, problem, sort)
+        if (problemsOnly || view != BrowserView.INSTALLED || sort != BrowserSort.NAME) result else {
             val comparator = when (menu.option) {
                 Option.Name -> compareBy<BrowserRow> { it.name.lowercase(Locale.ROOT) }
                 Option.Size -> compareBy<BrowserRow> { it.local?.size ?: 0L }
@@ -74,103 +89,264 @@ internal fun UnifiedBrowserPanel(
     val nav = LocalDestinationsNavigator.current
     val context = LocalContext.current
     val mainPadding = LocalMainScreenInnerPaddings.current
+    val updates = rows.count { it.canUpdate }
+    val issueCount = rows.count { it.problems.isNotEmpty() }
+    val activeFilters = source != null || state != null || problem != null || problemsOnly || sort != BrowserSort.NAME
+    if (filtersOpen) {
+        AlertDialog(
+            onDismissRequest = { filtersOpen = false },
+            title = { Text("Module filters") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BrowserChoice("Source", source, BrowserSource.entries, { source = it }, { it.sourceLabel() })
+                    BrowserChoice("State", state, State.entries, { state = it })
+                    BrowserChoice("Problem", problem, BrowserProblem.entries, { problem = it; if (it != null) problemsOnly = true })
+                    BrowserChoice("Sort", sort, BrowserSort.entries, { sort = it ?: BrowserSort.NAME })
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = problemsOnly, onCheckedChange = { problemsOnly = it; if (!it) problem = null })
+                        Text("Show problems across all modules")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = compact, onCheckedChange = { compact = it })
+                        Text("Compact descriptions")
+                    }
+                    TextButton(onClick = { source = null; state = null; problem = null; problemsOnly = false; sort = BrowserSort.NAME }) { Text("Clear filters") }
+                    TextButton(onClick = { filtersOpen = false; nav.navigate(RepositoriesScreenDestination) }) { Text("Manage sources") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { filtersOpen = false }) { Text("Done") } },
+        )
+    }
     LazyColumn(
         state = viewModel.listState,
         modifier = Modifier.fillMaxSize().hazeSource(state = LocalHazeState.current),
-        contentPadding = PaddingValues(top = innerPadding.calculateTopPadding() + 12.dp,
-            bottom = mainPadding.calculateBottomPadding() + 88.dp, start = 16.dp, end = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = innerPadding.calculateTopPadding() + 8.dp,
+            bottom = mainPadding.calculateBottomPadding() + 88.dp, start = 12.dp, end = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
     ) {
         item(key = "controls") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BrowserView.entries.forEach { tab ->
-                        FilterChip(selected = view == tab, onClick = { view = tab },
-                            label = { Text(if (tab == BrowserView.GITHUB) "GitHub sources" else tab.label()) })
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BrowserPresentation.primaryViews.forEach { tab ->
+                            val label = when (tab) {
+                                BrowserView.REPOSITORIES -> "Explore"
+                                BrowserView.UPDATES -> if (updates > 0) "Updates ($updates)" else "Updates"
+                                else -> "Installed"
+                            }
+                            FilterChip(selected = view == tab && !problemsOnly, onClick = {
+                                view = tab; problemsOnly = false; problem = null; state = null; source = null
+                            }, label = { Text(label) })
+                        }
+                    }
+                    IconButton(onClick = { filtersOpen = true }) {
+                        Icon(painterResource(R.drawable.filter_outlined),
+                            contentDescription = if (activeFilters) "Module filters active" else "Module filters",
+                            tint = if (activeFilters) MaterialTheme.colorScheme.primary else LocalContentColor.current)
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BrowserChoice("Source", source, BrowserSource.entries, { source = it })
-                    BrowserChoice("State", state, State.entries, { state = it })
-                    BrowserChoice("Problem", problem, BrowserProblem.entries, { problem = it })
-                    BrowserChoice("Sort", sort, BrowserSort.entries, { sort = it ?: BrowserSort.NAME })
+                if (view == BrowserView.REPOSITORIES && !problemsOnly || activeFilters || issueCount > 0) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (view == BrowserView.REPOSITORIES && !problemsOnly) {
+                            BrowserChoice("Source", source, BrowserSource.entries.filter { it != BrowserSource.INSTALLED }, { source = it }, { it.sourceLabel() })
+                        }
+                        if (issueCount > 0 || problemsOnly) FilterChip(selected = problemsOnly, onClick = {
+                            problemsOnly = !problemsOnly; problem = null; source = null; state = null
+                        }, label = { Text(if (issueCount > 0) "Problems ($issueCount)" else "Problems") })
+                        if (activeFilters) TextButton(onClick = { source = null; state = null; problem = null; problemsOnly = false; sort = BrowserSort.NAME }) { Text("Clear filters") }
+                    }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = compact, onClick = { compact = !compact }, label = { Text("Compact") })
-                    if (view == BrowserView.INSTALLED) FilterChip(selected = classic, onClick = { classic = !classic }, label = { Text("Full installed controls") })
-                    TextButton(onClick = { source = null; state = null; problem = null; sort = BrowserSort.NAME }) { Text("Clear filters") }
-                    TextButton(onClick = { nav.navigate(RepositoriesScreenDestination) }) { Text("Manage sources") }
-                }
-                Text("${filtered.size} results", style = MaterialTheme.typography.labelMedium)
-                if (filtered.isEmpty()) Text("No matching modules or sources. Refresh inventory, add a repository, or clear filters.")
+                if (filtered.isEmpty()) Text(when {
+                    query.isNotBlank() || activeFilters -> "No matching modules."
+                    view == BrowserView.INSTALLED -> "No installed modules."
+                    view == BrowserView.UPDATES -> "No updates available."
+                    else -> "No modules in your repositories."
+                }, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp))
             }
         }
         items(filtered, key = { it.key }) { row ->
-            var expanded by rememberSaveable(row.key) { mutableStateOf(!compact) }
-            var manage by rememberSaveable(row.key) { mutableStateOf(false) }
-            val local = row.local
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(row.name, style = MaterialTheme.typography.titleMedium)
-                    if (row.id.isNotEmpty()) Text(row.id, style = MaterialTheme.typography.labelMedium)
-                    Text(row.sources.joinToString(" · ") { it.label() })
-                    if (row.installed.isNotEmpty()) Text(row.installed.joinToString("\n") { "${it.id.id}: ${it.version} (${it.versionCode}) · ${it.state.label()}" })
-                    row.policy?.let { Text(it.statusLabel(row.latest?.version)) }
-                    row.latest?.let { Text("Latest available: ${it.versionDisplay}") }
-                    row.update?.let { Text("Eligible update: ${it.versionDisplay}") }
-                    if (row.problems.isNotEmpty()) Text(row.problems.joinToString(" · ") { it.label() }, color = MaterialTheme.colorScheme.error)
-                    if (expanded || !compact) {
-                        row.directUrl?.let { Text("Direct update metadata: ${NetworkPolicy.safeRequestOrigin(it)}") }
-                        row.variants.forEach { variant ->
-                            val repo = variant.repository
-                            HorizontalDivider()
-                            Text("${repo.title} · ${variant.module.id} · ${variant.module.versionDisplay}")
-                            Text("${variant.module.author} · ${repo.kind.label()} · ${repo.displaySource()}",
-                                style = MaterialTheme.typography.bodySmall)
-                            if (!repo.enabled || !repo.compatible || !variant.deviceCompatible) {
-                                Text("Unavailable for direct updates", style = MaterialTheme.typography.labelMedium)
-                            }
-                            if (variant.module.versions.isNotEmpty()) {
-                                Text(variant.module.versions.joinToString(", ") { it.versionDisplay }, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                TextButton(enabled = repo.enabled && repo.compatible, onClick = {
-                                    viewModel.openVariant(variant) { currentRepo, module -> nav.navigate(NewViewScreenDestination(currentRepo, module)) }
-                                }) { Text("Details / install") }
-                                SourceRefresh(repo, viewModel)
-                            }
-                        }
-                        row.sourceOnly?.let { repo ->
-                            Text(repo.displaySource())
-                            SourceRefresh(repo, viewModel)
-                        }
+            UnifiedBrowserCard(row, compact, viewModel, onDownload,
+                onOpen = { variant, done -> viewModel.openVariant(variant) { repo, module ->
+                    done()
+                    nav.navigate(NewViewScreenDestination(repo, module))
+                } },
+                onRepositories = { nav.navigate(RepositoriesScreenDestination) },
+                onCopy = { copyEvidence(context, row) })
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ModuleBadges(row: BrowserRow, onAction: (BrowserBadgeAction) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        BrowserPresentation.badges(row).forEach { badge ->
+            val (container, content) = when (badge.tone) {
+                BrowserBadgeTone.NORMAL -> colors.secondaryContainer to colors.onSecondaryContainer
+                BrowserBadgeTone.ACCENT -> colors.primaryContainer to colors.onPrimaryContainer
+                BrowserBadgeTone.WARNING -> colors.tertiaryContainer to colors.onTertiaryContainer
+            }
+            AssistChip(
+                onClick = { onAction(badge.action) },
+                label = { Text(badge.label) },
+                colors = AssistChipDefaults.assistChipColors(containerColor = container, labelColor = content),
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnifiedBrowserCard(
+    row: BrowserRow,
+    compact: Boolean,
+    viewModel: ModulesViewModel,
+    onDownload: (LocalModule, VersionItem, Boolean) -> Unit,
+    onOpen: (BrowserVariant, () -> Unit) -> Unit,
+    onRepositories: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    var dialog by rememberSaveable(row.key) { mutableStateOf<BrowserBadgeAction?>(null) }
+    var overflow by remember { mutableStateOf(false) }
+    val local = row.local
+    val selected = row.variants.firstOrNull()
+    val installed = row.installed.isNotEmpty()
+    val canManage = BrowserPresentation.cardKind(row, viewModel.isProviderAlive) == BrowserCardKind.INSTALLED
+    val installable = BrowserPresentation.installable(row)
+    val canEditPolicy = row.id.isNotBlank() && row.problems.none { it == BrowserProblem.AMBIGUOUS_ID || it == BrowserProblem.INVALID_ID }
+    if (canManage && local != null) {
+        // Exactly one card: the original root-aware card renders the unified badges itself.
+        CompositionLocalProvider(CurrentLocalModule provides local) {
+            InstalledModuleCard(onDownload, viewModel, true, row.update.takeIf { row.canUpdate }, true,
+                row = row, compact = compact, onBadgeAction = { dialog = it }, onCopyEvidence = onCopy)
+        }
+    } else {
+        // Remote, offline, source-only and ambiguous rows never instantiate root-dependent controls.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        ) {
+            Column(Modifier.padding(vertical = if (compact) 6.dp else 10.dp)) {
+                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(row.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val version = local?.let { "${it.version} (${it.versionCode}) · ${it.author}" }
+                            ?: selected?.module?.let { "${it.versionDisplay} · ${it.author}" }
+                        if (version != null) Text(version, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        if (compact) TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Less" else "Sources") }
-                        if (row.manageable) TextButton(onClick = { manage = !manage }) { Text(if (manage) "Hide controls" else "Manage installed") }
-                        if (row.problems.isNotEmpty() || row.sourceOnly != null) TextButton(onClick = { nav.navigate(RepositoriesScreenDestination) }) { Text("Repositories") }
-                        TextButton(onClick = {
-                            val evidence = buildString {
-                                appendLine(row.name); appendLine(row.id)
-                                row.installed.forEach { appendLine("Installed ${it.id.id}: ${it.versionCode} ${it.state}") }
-                                row.variants.forEach { appendLine("${it.repository.title}: ${it.module.id} ${it.module.versionCode} (${it.repository.displaySource()})") }
-                                row.sourceOnly?.let { appendLine(it.displaySource()) }
-                                row.directUrl?.let { appendLine("Direct: ${NetworkPolicy.safeRequestOrigin(it)}") }
-                                appendLine(row.problems.joinToString { it.label() })
-                            }
-                            (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                                .setPrimaryClip(ClipData.newPlainText("Module evidence", evidence))
-                        }) { Text("Copy evidence") }
+                    Box {
+                        IconButton(onClick = { overflow = true }) {
+                            Icon(painterResource(R.drawable.dots_vertical), contentDescription = "Module options")
+                        }
+                        DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
+                            DropdownMenuItem(text = { Text("Details") }, onClick = { overflow = false; dialog = BrowserBadgeAction.INSTALLED })
+                            if (canEditPolicy) DropdownMenuItem(text = { Text("Version policy") }, onClick = { overflow = false; dialog = BrowserBadgeAction.POLICY })
+                            if (row.variants.isNotEmpty() || row.sourceOnly != null || row.directUrl != null)
+                                DropdownMenuItem(text = { Text("Sources") }, onClick = { overflow = false; dialog = BrowserBadgeAction.SOURCES })
+                            DropdownMenuItem(text = { Text("Copy evidence") }, onClick = { overflow = false; onCopy() })
+                        }
                     }
                 }
-            }
-            if (local != null && row.manageable && (manage || (view == BrowserView.INSTALLED && classic) || view == BrowserView.UPDATES)) {
-                CompositionLocalProvider(CurrentLocalModule provides local) {
-                    InstalledModuleCard(onDownload, viewModel, viewModel.isProviderAlive, row.update.takeIf { row.canUpdate }, true)
+                val description = local?.description ?: selected?.module?.description
+                if (!description.isNullOrBlank()) Text(description, Modifier.padding(horizontal = 12.dp),
+                    style = MaterialTheme.typography.bodySmall, maxLines = if (compact) 2 else 4, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ModuleBadges(row) { dialog = it }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
+                    if (!installed && installable.isNotEmpty() && viewModel.isProviderAlive) {
+                        Button(onClick = {
+                            if (installable.size == 1) onOpen(installable.single()) {}
+                            else dialog = BrowserBadgeAction.SOURCES
+                        }) { Text("Install") }
+                    } else if (row.sourceOnly != null) {
+                        TextButton(onClick = { dialog = BrowserBadgeAction.SOURCES }) { Text("Source details") }
+                    } else {
+                        TextButton(onClick = { dialog = if (!installed && selected != null) BrowserBadgeAction.SOURCES else BrowserBadgeAction.INSTALLED }) { Text("Details") }
+                    }
                 }
             }
         }
     }
+    when (dialog) {
+        BrowserBadgeAction.POLICY -> if (canEditPolicy) VersionPolicyDialog(
+            row.id, row.name, local, row.policy, viewModel.policyStore.policyError,
+            onDismiss = { dialog = null }, onSave = { viewModel.setVersionPolicy(it) },
+        ) else DetailsDialog(row, false) { dialog = null }
+        BrowserBadgeAction.SOURCES -> SourcesDialog(row, viewModel, onOpen = { variant ->
+            onOpen(variant) { dialog = null }
+        }, onRepositories = { dialog = null; onRepositories() }, onClose = { dialog = null })
+        BrowserBadgeAction.INSTALLED -> DetailsDialog(row, false) { dialog = null }
+        BrowserBadgeAction.PROBLEMS -> DetailsDialog(row, true, onRepositories = { dialog = null; onRepositories() }) { dialog = null }
+        BrowserBadgeAction.UPDATE -> DetailsDialog(row, false) { dialog = null } // Offline/stale row: never invoke an installer.
+        null -> Unit
+    }
+}
+
+@Composable
+private fun SourcesDialog(row: BrowserRow, viewModel: ModulesViewModel, onOpen: (BrowserVariant) -> Unit,
+                          onRepositories: () -> Unit, onClose: () -> Unit) {
+    AlertDialog(onDismissRequest = onClose, title = { Text("Sources · ${row.name}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.directUrl?.let {
+                    Text("Update JSON", style = MaterialTheme.typography.titleSmall)
+                    Text(NetworkPolicy.safeRequestOrigin(it))
+                    Text(row.direct?.versionDisplay ?: "Metadata unavailable")
+                }
+                row.variants.forEach { variant ->
+                    HorizontalDivider()
+                    val repo = variant.repository
+                    Text(repo.title, style = MaterialTheme.typography.titleSmall)
+                    Text("${repo.kind.sourceLabel()} · ${repo.displaySource()}", style = MaterialTheme.typography.bodySmall)
+                    Text("${variant.module.id} · ${variant.module.author}")
+                    if (variant.module.versions.isNotEmpty()) Text(variant.module.versions.joinToString(", ") { it.versionDisplay })
+                    else Text("No versions available")
+                    if (!repo.enabled || !repo.compatible || !variant.deviceCompatible) Text("Unavailable for direct updates", color = MaterialTheme.colorScheme.error)
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        TextButton(enabled = repo.enabled && repo.compatible && row.problems.none { it == BrowserProblem.AMBIGUOUS_ID || it == BrowserProblem.INVALID_ID }, onClick = { onOpen(variant) }) { Text("Open details / install") }
+                        SourceRefresh(repo, viewModel)
+                    }
+                }
+                row.sourceOnly?.let {
+                    Text(it.displaySource())
+                    Text("No cached modules")
+                    SourceRefresh(it, viewModel)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        dismissButton = { TextButton(onClick = onRepositories) { Text("Repositories") } },
+    )
+}
+
+@Composable
+private fun DetailsDialog(row: BrowserRow, problemsOnly: Boolean, onRepositories: (() -> Unit)? = null, onClose: () -> Unit) {
+    AlertDialog(onDismissRequest = onClose, title = { Text(if (problemsOnly) "Problems · ${row.name}" else row.name) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (row.id.isNotBlank()) Text("ID: ${row.id}")
+            row.installed.forEach { Text("${it.id.id}: ${it.version} (${it.versionCode}) · ${it.state.label()}") }
+            row.policy?.let { Text(it.statusLabel(row.latest?.version)) }
+            if (row.legacyIgnored) Text("Legacy update notifications disabled")
+            row.latest?.let { Text("Latest available: ${it.versionDisplay}") }
+            row.update?.let { Text("Eligible update: ${it.versionDisplay}") }
+            row.problems.forEach { Text(it.label(), color = MaterialTheme.colorScheme.error) }
+        } },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        dismissButton = { if (onRepositories != null) TextButton(onClick = onRepositories) { Text("Repositories") } },
+    )
+}
+
+private fun copyEvidence(context: Context, row: BrowserRow) {
+    val evidence = buildString {
+        appendLine(row.name); appendLine(row.id)
+        row.installed.forEach { appendLine("Installed ${it.id.id}: ${it.versionCode} ${it.state}") }
+        row.variants.forEach { appendLine("${it.repository.title}: ${it.module.id} ${it.module.versionCode} (${it.repository.displaySource()})") }
+        row.sourceOnly?.let { appendLine(it.displaySource()) }
+        row.directUrl?.let { appendLine("Direct: ${NetworkPolicy.safeRequestOrigin(it)}") }
+        appendLine(row.problems.joinToString { it.label() })
+    }
+    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Module evidence", evidence))
 }
 
 @Composable
@@ -180,14 +356,15 @@ private fun SourceRefresh(repo: BrowserRepository, viewModel: ModulesViewModel) 
 }
 
 @Composable
-private fun <T : Enum<T>> BrowserChoice(title: String, selected: T?, values: List<T>, choose: (T?) -> Unit) {
+private fun <T : Enum<T>> BrowserChoice(title: String, selected: T?, values: List<T>, choose: (T?) -> Unit,
+                                        label: (T) -> String = { it.label() }) {
     var open by remember { mutableStateOf(false) }
     Box {
-        FilterChip(selected = selected != null, onClick = { open = true }, label = { Text("$title: ${selected?.label() ?: "Any"}") })
+        FilterChip(selected = selected != null, onClick = { open = true }, label = { Text("$title: ${selected?.let(label) ?: "Any"}") })
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(text = { Text("Any") }, onClick = { choose(null); open = false })
             values.forEach { value ->
-                DropdownMenuItem(text = { Text(value.label()) }, onClick = { choose(value); open = false })
+                DropdownMenuItem(text = { Text(label(value)) }, onClick = { choose(value); open = false })
             }
         }
     }
